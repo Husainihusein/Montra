@@ -1,0 +1,24 @@
+"""Montra backend application entry point."""
+
+from fastapi import FastAPI
+
+APP_NAME = "Montra"
+APP_VERSION = "0.1.0"
+
+app = FastAPI(title=APP_NAME, version=APP_VERSION)
+
+
+@app.get("/")
+def read_root() -> dict[str, str]:
+    """Return basic information about the running application."""
+    return {
+        "application": APP_NAME,
+        "status": "running",
+        "version": APP_VERSION,
+    }
+
+
+@app.get("/health")
+def read_health() -> dict[str, str]:
+    """Report that the API process is up and able to serve requests."""
+    return {"status": "ok"}
