@@ -1,0 +1,122 @@
+"""Metrics module: receives monitoring snapshots sent by Montra agents and stores them."""
+
+import logging
+from datetime import datetime, timezone
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, field_validator
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.models import MetricSnapshotRecord
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/v1/metrics", tags=["metrics"])
+
+
+class SystemInfo(BaseModel):
+    hostname: str
+    os: str
+
+
+class CpuInfo(BaseModel):
+    usage_percent: float
+    logical_cores: int
+    # Some systems (e.g. certain VMs) cannot report physical cores.
+    physical_cores: int | None
+
+
+class MemoryInfo(BaseModel):
+    total_gb: float
+    used_gb: float
+    available_gb: float
+    usage_percent: float
+
+
+class DiskInfo(BaseModel):
+    path: str
+    total_gb: float
+    used_gb: float
+    free_gb: float
+    usage_percent: float
+
+
+class NetworkInfo(BaseModel):
+    bytes_sent: int
+    bytes_received: int
+    # Null on the agent's first snapshot, or when throughput could not be calculated.
+    elapsed_seconds: float | None
+    upload_mb_s: float | None
+    download_mb_s: float | None
+
+
+class MetricSnapshot(BaseModel):
+    """One monitoring snapshot from an agent (the agent's monotonic_time is not part of it)."""
+
+    # Accepts ISO 8601 text such as "2026-12-17T06:03:28+00:00" or "2026-12-17 14:03:28".
+    timestamp: datetime
+    system: SystemInfo
+    cpu: CpuInfo
+    memory: MemoryInfo
+    disk: DiskInfo
+    network: NetworkInfo
+
+    @field_validator("timestamp")
+    @classmethod
+    def assume_utc_if_no_timezone(cls, value: datetime) -> datetime:
+        """Make every timestamp timezone-aware; one without a timezone is treated as UTC."""
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value
+
+
+def snapshot_to_record(snapshot: MetricSnapshot) -> MetricSnapshotRecord:
+    """Flatten the nested API snapshot into one database row. The id is assigned by PostgreSQL."""
+    return MetricSnapshotRecord(
+        timestamp=snapshot.timestamp,
+        hostname=snapshot.system.hostname,
+        os=snapshot.system.os,
+        cpu_usage_percent=snapshot.cpu.usage_percent,
+        logical_cores=snapshot.cpu.logical_cores,
+        physical_cores=snapshot.cpu.physical_cores,
+        memory_total_gb=snapshot.memory.total_gb,
+        memory_used_gb=snapshot.memory.used_gb,
+        memory_available_gb=snapshot.memory.available_gb,
+        memory_usage_percent=snapshot.memory.usage_percent,
+        disk_path=snapshot.disk.path,
+        disk_total_gb=snapshot.disk.total_gb,
+        disk_used_gb=snapshot.disk.used_gb,
+        disk_free_gb=snapshot.disk.free_gb,
+        disk_usage_percent=snapshot.disk.usage_percent,
+        network_bytes_sent=snapshot.network.bytes_sent,
+        network_bytes_received=snapshot.network.bytes_received,
+        elapsed_seconds=snapshot.network.elapsed_seconds,
+        upload_mb_s=snapshot.network.upload_mb_s,
+        download_mb_s=snapshot.network.download_mb_s,
+    )
+
+
+@router.post("", status_code=status.HTTP_202_ACCEPTED)
+def receive_metrics(
+    snapshot: MetricSnapshot, db: Annotated[Session, Depends(get_db)]
+) -> dict[str, str]:
+    """Validate a snapshot and store it in the metric_snapshots table."""
+    record = snapshot_to_record(snapshot)
+
+    try:
+        db.add(record)
+        db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        # Full details go to the server log only; SQLAlchemy never includes the password.
+        logger.exception("Could not save metric snapshot from host %r", snapshot.system.hostname)
+        # The client gets a generic message with no SQL, table names or connection details.
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Could not save the metric snapshot.",
+        )
+
+    return {"status": "accepted", "hostname": snapshot.system.hostname}

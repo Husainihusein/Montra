@@ -2,10 +2,13 @@
 
 from fastapi import FastAPI
 
+from app import metrics
+
 APP_NAME = "Montra"
 APP_VERSION = "0.1.0"
 
 app = FastAPI(title=APP_NAME, version=APP_VERSION)
+app.include_router(metrics.router)
 
 
 @app.get("/")

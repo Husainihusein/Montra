@@ -1,0 +1,117 @@
+"""Tests for collect_snapshot() and print_report() in system_info.py.
+
+Run from the agent folder:  python -m unittest test_system_info -v
+"""
+
+import io
+import json
+import os
+import time
+import unittest
+from contextlib import redirect_stdout
+from datetime import datetime, timedelta, timezone
+
+from system_info import collect_snapshot, print_report
+
+
+class TestSnapshotJson(unittest.TestCase):
+    def test_first_snapshot_is_json_serialisable(self) -> None:
+        # The first snapshot has no previous reading, so throughput fields are None.
+        snapshot = collect_snapshot(None, None)
+
+        json_text = json.dumps(snapshot)
+        restored = json.loads(json_text)
+
+        self.assertEqual(restored, snapshot)
+        # Python None becomes JSON null.
+        self.assertIn('"upload_mb_s": null', json_text)
+        self.assertIsNone(restored["network"]["upload_mb_s"])
+
+    def test_second_snapshot_is_json_serialisable(self) -> None:
+        # The second snapshot uses the first one's readings, so throughput is calculated.
+        first = collect_snapshot(None, None)
+        second = collect_snapshot(first["network"], first["monotonic_time"])
+
+        restored = json.loads(json.dumps(second))
+
+        self.assertEqual(restored, second)
+        self.assertIsInstance(restored["network"]["elapsed_seconds"], float)
+
+
+class TestSnapshotTimestamp(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        # collect_snapshot() takes ~1 second (CPU measurement), so collect once for all tests.
+        cls.before = datetime.now(timezone.utc).replace(microsecond=0)
+        cls.snapshot = collect_snapshot(None, None)
+        cls.after = datetime.now(timezone.utc)
+
+    def test_timestamp_is_iso_8601_text_with_utc_offset(self) -> None:
+        timestamp = self.snapshot["timestamp"]
+
+        self.assertIsInstance(timestamp, str)
+        # e.g. "2026-12-18T03:37:04+00:00"
+        self.assertRegex(timestamp, r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00$")
+
+    def test_timestamp_includes_timezone_information(self) -> None:
+        parsed = datetime.fromisoformat(self.snapshot["timestamp"])
+
+        self.assertIsNotNone(parsed.tzinfo)
+
+    def test_timestamp_represents_utc(self) -> None:
+        parsed = datetime.fromisoformat(self.snapshot["timestamp"])
+
+        self.assertEqual(parsed.utcoffset(), timedelta(0))
+        # The timestamp is the actual current moment, not local time labelled as UTC.
+        self.assertGreaterEqual(parsed, self.before)
+        self.assertLessEqual(parsed, self.after)
+
+    def test_timestamp_survives_json_round_trip(self) -> None:
+        restored = json.loads(json.dumps(self.snapshot))
+
+        self.assertEqual(restored["timestamp"], self.snapshot["timestamp"])
+        self.assertEqual(
+            datetime.fromisoformat(restored["timestamp"]),
+            datetime.fromisoformat(self.snapshot["timestamp"]),
+        )
+
+
+class TestReportTime(unittest.TestCase):
+    def setUp(self) -> None:
+        # Pretend this machine is set to UTC+8 so the expected local time is predictable.
+        self.original_tz = os.environ.get("TZ")
+        os.environ["TZ"] = "Etc/GMT-8"  # POSIX sign is reversed: GMT-8 means UTC+08:00.
+        time.tzset()
+
+    def tearDown(self) -> None:
+        if self.original_tz is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = self.original_tz
+        time.tzset()
+
+    def test_report_header_shows_local_time(self) -> None:
+        snapshot = {
+            "timestamp": "2026-12-18T03:37:04+00:00",
+            "system": {"hostname": "montra-dev", "os": "Linux"},
+            "cpu": {"usage_percent": 7.5, "logical_cores": 8, "physical_cores": 4},
+            "memory": {"total_gb": 15.5, "used_gb": 3.21, "available_gb": 11.87, "usage_percent": 23.4},
+            "disk": {"path": "/", "total_gb": 100.0, "used_gb": 12.4, "free_gb": 87.6, "usage_percent": 12.4},
+            "network": {
+                "bytes_sent": 1,
+                "bytes_received": 2,
+                "elapsed_seconds": None,
+                "upload_mb_s": None,
+                "download_mb_s": None,
+            },
+        }
+
+        output = io.StringIO()
+        with redirect_stdout(output):
+            print_report(snapshot)
+
+        self.assertIn("=== Montra System Snapshot (2026-12-18 11:37:04) ===", output.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()
