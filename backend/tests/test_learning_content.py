@@ -254,13 +254,18 @@ def test_expected_sample_count_in_lessons_is_what_the_evidence_computes() -> Non
 
 
 def test_swap_unknown_lists_exactly_the_rule_conditions() -> None:
-    """memory.swap is unknown when swap size data is insufficient, or when swap is configured but
-    swap-in data is insufficient. Swap usage and swap-out never make it unknown."""
+    """memory.swap v2 is unknown when swap size data is insufficient; when swap is configured but
+    swap-in data is insufficient; or when swap-in is low and swap usage data is insufficient.
+    Swap-out never makes it unknown."""
+    from app.investigations.rules import ALL_RULES
+
+    assert {rule.rule_id: rule.version for rule in ALL_RULES}["memory.swap"] == 2
     guidance = LESSONS.get("swap").status_guidance["unknown"]
     assert "swap size data was missing or too sparse" in guidance
     assert "swap is configured but swap-in data was missing or too sparse" in guidance
-    assert "usage were missing" not in guidance
-    assert "no activity data gives unknown" not in lesson_text("swap")
+    assert "swap-in was low but swap usage data was missing or too sparse" in guidance
+    assert "a missing value is never treated as zero" in lesson_text("swap")
+    assert "judged even when swap usage is missing" in lesson_text("swap")
 
 
 def test_no_lesson_states_a_bare_above_for_the_swap_activity_threshold() -> None:

@@ -19,9 +19,17 @@ from app.investigations.schemas import (
 
 logger = logging.getLogger(__name__)
 
-# Bump when rules are added or removed, or limits change meaningfully. Stored with every
-# investigation, together with each finding's rule_version and the limits used.
-ENGINE_VERSION = "1.0.0"
+# Stored with every investigation, together with each finding's rule_version and the limits
+# used, so any stored result can be traced to the code that produced it.
+#   patch: user-facing wording changed; no status or check outcome can change.
+#   minor: a rule's behaviour changed (that rule's version is bumped too), or rules were added.
+#   major: findings or investigations changed shape in a way older readers cannot handle.
+#
+# 1.0.0  Phase 2 rules.
+# 1.0.1  Wording only: cpu.load's ok summary counts runnable and blocked tasks; swap-in checks
+#        say "at or above" (as computed); the swap size check is labelled swap size.
+# 1.1.0  memory.swap v2: missing or sparse swap usage gives unknown instead of ok "Swap unused".
+ENGINE_VERSION = "1.1.0"
 
 
 def select_rules(scope: Scope, rules: tuple[RuleSpec, ...] = ALL_RULES) -> list[RuleSpec]:

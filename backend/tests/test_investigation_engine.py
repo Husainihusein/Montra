@@ -165,3 +165,12 @@ def test_stressed_host_findings() -> None:
     assert findings["memory.pressure"].status == "critical"
     assert findings["disk.iowait_correlation"].status == "warning"
     assert findings["network.errors_drops"].status == "critical"
+
+
+def test_engine_and_rule_versions() -> None:
+    """1.0.1 changed wording only; 1.1.0 changed memory.swap's behaviour (v2). No other rule changed."""
+    versions = {rule.rule_id: rule.version for rule in ALL_RULES}
+
+    assert engine.ENGINE_VERSION == "1.1.0"
+    assert versions.pop("memory.swap") == 2
+    assert set(versions.values()) == {1}

@@ -104,3 +104,68 @@ def test_swap_configured_but_activity_unknown_is_unknown_not_ok() -> None:
 @pytest.mark.parametrize("evidence_samples", [[], [make_sample(i, old_agent=True) for i in range(150)]])
 def test_swap_without_data_is_unknown(evidence_samples) -> None:
     assert memory.swap(make_evidence(evidence_samples)).status == "unknown"
+
+
+# --- memory.swap v2: missing data stays unknown, never zero --------------------------
+
+
+def test_missing_swap_usage_is_unknown_not_swap_unused() -> None:
+    result = memory.swap(make_evidence(make_samples(150, swap_used_gb=None, swap_usage_percent=None)))
+
+    assert (result.status, result.title) == ("unknown", "Swap usage unknown")
+    assert "cannot tell whether swap holds idle pages or is unused" in result.summary
+    checks = {check.id: check.passed for check in result.reasoning}
+    assert checks["swap_used_gb.sufficient"] is False
+    assert checks["swap_used.nonzero"] is None  # not evaluated, rather than "no swap in use"
+
+
+def test_sparse_swap_usage_is_unknown() -> None:
+    # 9 values: below the 10-sample minimum, even though they are all zero.
+    result = memory.swap(make_evidence(make_samples(150, swap_used_gb=lambda i: 0.0 if i < 9 else None)))
+
+    assert result.status == "unknown"
+    assert "Only 9" in result.summary
+
+
+@pytest.mark.parametrize(
+    ("swap_in", "status"),
+    [(1.5, "critical"), (lambda i: 0.5 if i % 3 == 0 else 0.0, "warning")],
+)
+def test_harmful_swapping_is_still_judged_when_usage_is_missing(swap_in, status) -> None:
+    result = memory.swap(make_evidence(make_samples(150, swap_in_mb_s=swap_in, swap_used_gb=None)))
+
+    assert result.status == status
+
+
+def test_missing_swap_size_is_unknown() -> None:
+    result = memory.swap(make_evidence(make_samples(150, swap_total_gb=None, swap_used_gb=None, swap_usage_percent=None)))
+
+    assert (result.status, result.title) == ("unknown", "Swap unknown")
+    assert result.summary.startswith("No swap size data")
+
+
+def test_missing_swap_in_activity_is_unknown() -> None:
+    result = memory.swap(make_evidence(make_samples(150, swap_in_mb_s=None)))
+
+    assert (result.status, result.title) == ("unknown", "Swap activity unknown")
+
+
+def test_valid_zero_usage_is_ok() -> None:
+    result = memory.swap(make_evidence(make_samples(150, swap_used_gb=0.0, swap_in_mb_s=0.0)))
+
+    assert (result.status, result.title) == ("ok", "Swap unused")
+    assert {check.id: check.passed for check in result.reasoning}["swap_used.nonzero"] is False
+
+
+def test_valid_nonzero_usage_is_info() -> None:
+    result = memory.swap(make_evidence(make_samples(150, swap_used_gb=0.25, swap_in_mb_s=0.0)))
+
+    assert (result.status, result.title) == ("info", "Swap holds idle pages")
+    assert result.summary.startswith("0.25 GB of swap is in use")
+
+
+def test_swap_checks_say_at_or_above_as_computed() -> None:
+    result = memory.swap(make_evidence(make_samples(150)))
+    active = next(check for check in result.reasoning if check.id == "swap_in.active_fraction")
+
+    assert active.description.startswith("Swap-in at or above 0.1 MB/s")

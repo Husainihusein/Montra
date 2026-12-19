@@ -177,19 +177,21 @@ SWAP = Lesson(
         "Swap size and usage come from psutil's `swap_memory`. Swap-in and swap-out rates come from "
         "the kernel's `pswpin` and `pswpout` counters in `/proc/vmstat`, converted to MB/s between "
         "samples using the system's page size.",
-        "The rule first needs swap size data: at least 10 values covering at least half the expected "
-        "samples, otherwise the finding is unknown. No swap configured (latest size 0) is info. If "
-        "swap is configured, it also needs swap-in data meeting the same requirement, otherwise "
-        "unknown. Average "
-        "swap-in of 1 MB/s or more is critical. Swap-in at or above 0.1 MB/s in at least a quarter "
-        "of samples is a warning. Swap in use but rarely read back is info, and swap unused is ok.",
+        "Every swap metric the rule relies on needs at least 10 values covering at least half the "
+        "expected samples; a missing value is never treated as zero. The rule first needs swap size: "
+        "without it the finding is unknown. No swap configured (latest size 0) is info. If swap is "
+        "configured, it needs swap-in data, otherwise unknown.",
+        "Average swap-in of 1 MB/s or more is critical, and swap-in at or above 0.1 MB/s in at least "
+        "a quarter of samples is a warning. Those two are judged even when swap usage is missing, "
+        "because harmful swapping does not depend on it. Below them, telling idle pages in swap "
+        "(info) from unused swap (ok) needs swap usage data; without it the finding is unknown.",
     ],
     status_guidance={
         "critical": "Pages were constantly read back from swap: the machine was thrashing. Programs repeatedly stopped and waited for disk. Reduce memory use or add RAM.",
         "warning": "The kernel kept reading pages back from swap. Memory is tight enough to slow programs down; check memory pressure and the largest processes.",
         "info": "Either no swap is configured, or swap holds idle pages that are rarely read back. Idle pages in swap are harmless. Without swap, memory pressure leads to the OOM killer sooner.",
         "ok": "No swap was in use and nothing was read back from it.",
-        "unknown": "Montra did not have enough swap data to judge it. Either swap size data was missing or too sparse (fewer than 10 values, or under half the window), or swap is configured but swap-in data was missing or too sparse, so Montra cannot tell whether swap is being read back. An older agent is the usual cause. This is not a healthy result.",
+        "unknown": "Montra did not have enough swap data to judge it, where too sparse means fewer than 10 values or under half the window. Either swap size data was missing or too sparse; or swap is configured but swap-in data was missing or too sparse, so Montra cannot tell whether swap is being read back; or swap-in was low but swap usage data was missing or too sparse, so Montra cannot tell whether swap holds idle pages or is unused. An older agent is the usual cause. This is not a healthy result.",
     },
     commands=[
         Command(

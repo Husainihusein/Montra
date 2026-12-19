@@ -216,3 +216,10 @@ def test_steal_levels(steal, expected) -> None:
 
 def test_zero_steal_mentions_it_may_be_unmeasured() -> None:
     assert "not measured" in cpu.steal(make_evidence(make_samples(150))).summary
+
+
+def test_load_ok_summary_counts_runnable_and_blocked_tasks() -> None:
+    result = cpu.load(make_evidence(make_samples(150)))
+
+    assert result.status == "ok"
+    assert "below one runnable or blocked task per logical CPU" in result.summary

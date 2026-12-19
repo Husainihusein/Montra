@@ -115,7 +115,7 @@ def load(evidence: EvidenceBundle) -> RuleResult:
         summary = f"{stats} Load stayed at or above the CPU count, so work was queueing.{waiting_text}{trend_text}"
     else:
         status, title = "ok", "Load within CPU capacity"
-        summary = f"{stats} That is below one runnable task per CPU most of the time.{trend_text}"
+        summary = f"{stats} That is below one runnable or blocked task per logical CPU most of the time.{trend_text}"
 
     return RuleResult(
         status=status, title=title, summary=summary,

@@ -17,6 +17,7 @@ from app.investigations.rules.common import (
     require,
     series_observations,
     series_ref,
+    sufficiency_check,
     sustained_check,
     unknown_result,
     value_check,
@@ -34,7 +35,7 @@ def _swap_activity_check(evidence: EvidenceBundle) -> tuple[Check, bool]:
     check = Check(
         id="swap_in.active_fraction",
         description=(
-            f"Swap-in above {limits.swap_active_mb_s:g} MB/s in at least "
+            f"Swap-in at or above {limits.swap_active_mb_s:g} MB/s in at least "
             f"{limits.swap_active_fraction:.0%} of samples"
         ),
         metric="swap_in_mb_s",
@@ -102,7 +103,7 @@ def pressure(evidence: EvidenceBundle) -> RuleResult:
 def swap(evidence: EvidenceBundle) -> RuleResult:
     """Swap configuration, usage and, most importantly, activity."""
     total = evidence.series("swap_total_gb")
-    unknown, sufficient = require(evidence, total, "swap usage", "Swap unknown")
+    unknown, sufficient = require(evidence, total, "swap size", "Swap unknown")
     if unknown:
         return unknown
 
@@ -147,10 +148,18 @@ def swap(evidence: EvidenceBundle) -> RuleResult:
     active_fraction = swap_in.fraction_at_or_above(limits.swap_active_mb_s)
     active = value_check(
         "swap_in.active_fraction",
-        f"Swap-in above {limits.swap_active_mb_s:g} MB/s in at least {limits.swap_active_fraction:.0%} of samples",
+        f"Swap-in at or above {limits.swap_active_mb_s:g} MB/s in at least {limits.swap_active_fraction:.0%} of samples",
         swap_in.metric, active_fraction, ">=", limits.swap_active_fraction,
     )
-    in_use = value_check("swap_used.nonzero", "Some swap is in use", "swap_used_gb", used.maximum, ">", 0)
+    # v2: swap usage needs the same evidence as any other metric. Without it, "swap unused"
+    # would be a guess (v1 reported ok "Swap unused" when usage was missing). Heavy or ongoing
+    # swap-in is still judged, because it does not depend on usage.
+    usage_sufficiency = evidence.series_sufficiency(used, "swap usage")
+    usage_sufficient = sufficiency_check(used.metric, usage_sufficiency, evidence)
+    in_use = value_check(
+        "swap_used.nonzero", "Some swap is in use", "swap_used_gb",
+        used.maximum if usage_sufficiency.enough else None, ">", 0,
+    )
     activity = f"swap-in averaged {fmt(swap_in.mean, ' MB/s', 3)} and was active in {pct(active_fraction)} of samples"
 
     if critical.passed:
@@ -159,6 +168,12 @@ def swap(evidence: EvidenceBundle) -> RuleResult:
     elif active.passed:
         status, title = "warning", "Ongoing swap activity"
         summary = f"The kernel kept reading pages back from swap: {activity}. Memory is tight enough to slow programs down."
+    elif not usage_sufficiency.enough:
+        status, title = "unknown", "Swap usage unknown"
+        summary = (
+            f"There was no harmful swapping ({activity}), but swap usage could not be judged: "
+            f"{usage_sufficiency.reason} Montra cannot tell whether swap holds idle pages or is unused."
+        )
     elif in_use.passed:
         status, title = "info", "Swap holds idle pages"
         summary = (
@@ -175,14 +190,14 @@ def swap(evidence: EvidenceBundle) -> RuleResult:
             *observations,
             *series_observations(swap_in, "Swap-in rate", "MB/s", ("mean", "max")),
             *series_observations(swap_out, "Swap-out rate", "MB/s", ("mean", "max")),
-            fraction_observation(swap_in, limits.swap_active_mb_s, f"Share of samples with swap-in > {limits.swap_active_mb_s:g} MB/s"),
+            fraction_observation(swap_in, limits.swap_active_mb_s, f"Share of samples with swap-in >= {limits.swap_active_mb_s:g} MB/s"),
         ],
-        reasoning=[sufficient, configured, activity_sufficient, critical, active, in_use],
+        reasoning=[sufficient, configured, activity_sufficient, critical, active, usage_sufficient, in_use],
         evidence_refs=refs(series_ref(evidence, swap_in), peak_ref(swap_in), series_ref(evidence, used)),
     )
 
 
 RULES = (
     RuleSpec("memory.pressure", 1, "memory", "linux-memory", pressure),
-    RuleSpec("memory.swap", 1, "memory", "swap", swap),
+    RuleSpec("memory.swap", 2, "memory", "swap", swap),
 )
