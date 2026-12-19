@@ -9,7 +9,11 @@ backend, which stores them in PostgreSQL and serves them to a web dashboard.
 Implemented:
 
 - **Agent** (`agent/`): collects a snapshot every ~6 seconds with `psutil`,
-  prints it, and sends it to the backend with UTC timestamps.
+  prints it, and sends it to the backend with UTC timestamps. Besides CPU,
+  memory, disk and network usage it reports evidence for investigations:
+  load average, CPU user/system/iowait/steal, swap usage and activity, disk
+  I/O and inodes for `/`, and per-interface network errors and drops. A
+  metric the system can't provide is sent as `null`, never `0`.
 - **Backend** (`backend/`): FastAPI with SQLAlchemy 2.x and Alembic.
   Stores snapshots in PostgreSQL and serves the latest snapshot and history.
 - **Database**: PostgreSQL 18 in Docker Compose, schema managed by Alembic
