@@ -40,8 +40,9 @@ Why this approach:
   that is ever needed.
 
 **Current state:** `app/metrics.py` is the first feature module (its Pydantic
-models, conversion functions and endpoints, on one `APIRouter`). `app/main.py`
-creates the application and includes the router. Database setup lives in
+models, conversion functions and endpoints, on one `APIRouter`), and
+`app/thresholds.py` the second. `app/main.py` creates the application and
+includes the routers. Database setup lives in
 `app/database.py` and the SQLAlchemy tables in `app/models.py`.
 
 ## Monitoring agent: Implemented
@@ -67,6 +68,12 @@ creates the application and includes the router. Database setup lives in
 - `GET /api/v1/metrics/latest` and `/history` share one query (newest first,
   `timestamp DESC, id DESC`, optional `hostname` filter); history is returned
   oldest first for charts.
+- **Thresholds** (`app/thresholds.py`) are the single source of truth for
+  health limits (CPU 75/90 %, memory 80/90 %, disk 80/90 %; a value exactly
+  on a limit counts as reaching it). `GET /api/v1/thresholds` serves them to
+  the dashboard, and `status_for()` will be used by the investigation engine,
+  so the dashboard and investigation results always agree. They are defined
+  in code, not the database, and need no database connection.
 - Sessions come from the `get_db()` dependency: one session per request,
   always closed. The engine is created on first use, so the app imports
   without `DATABASE_URL` (tests need no database).

@@ -46,6 +46,7 @@ montra/
 │   ├── app/
 │   │   ├── main.py           # FastAPI application, GET / and GET /health
 │   │   ├── metrics.py        # Metrics API: models, POST, GET latest/history
+│   │   ├── thresholds.py     # Health thresholds (single source of truth), GET thresholds
 │   │   ├── models.py         # SQLAlchemy tables (metric_snapshots, servers)
 │   │   └── database.py       # DATABASE_URL, engine, sessions, get_db()
 │   ├── alembic/              # Database migrations (0001 servers, 0002 metric_snapshots, 0003 index)
@@ -137,6 +138,7 @@ backend needs no CORS configuration.
 | POST | `/api/v1/metrics` | Store a snapshot from the agent → `202 {"status": "accepted", "hostname": ...}` |
 | GET | `/api/v1/metrics/latest?hostname=` | Newest snapshot (optionally for one host); `404` if none |
 | GET | `/api/v1/metrics/history?limit=&hostname=` | Newest `limit` snapshots (default 100, max 1000), oldest first |
+| GET | `/api/v1/thresholds` | Health thresholds: `{"cpu": {"warning": 75, "critical": 90}, "memory": ..., "disk": ...}` |
 
 Timestamps are ISO 8601 in UTC. Interactive documentation is at
 <http://127.0.0.1:8000/docs>.
