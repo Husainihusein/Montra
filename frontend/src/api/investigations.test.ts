@@ -5,6 +5,7 @@ import {
   createInvestigation,
   creationMayHaveSucceeded,
   getInvestigation,
+  isUnreachable,
   listInvestigations,
 } from "@/api/investigations"
 import { jsonResponse, makeInvestigation } from "@/test/fixtures"
@@ -52,10 +53,18 @@ describe("investigations API", () => {
     expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/investigations/2")
   })
 
-  it("treats only a lost connection as a possibly created investigation", () => {
+  it("treats a lost connection or a gateway error as a possibly created investigation", () => {
     expect(creationMayHaveSucceeded(new NetworkError())).toBe(true)
-    expect(creationMayHaveSucceeded(new ApiError(422, "bad"))).toBe(false)
-    expect(creationMayHaveSucceeded(new ApiError(500, "failed"))).toBe(false)
+    // Vite's proxy answers 502 when it loses the backend, which may be mid-request.
+    for (const status of [502, 503, 504]) expect(creationMayHaveSucceeded(new ApiError(status, "gateway"))).toBe(true)
+    // The backend's own answers: it stored nothing.
+    for (const status of [404, 422, 500]) expect(creationMayHaveSucceeded(new ApiError(status, "no"))).toBe(false)
+  })
+
+  it("treats a lost connection or a gateway error as an unreachable backend", () => {
+    expect(isUnreachable(new NetworkError())).toBe(true)
+    expect(isUnreachable(new ApiError(502, "Bad Gateway"))).toBe(true)
+    expect(isUnreachable(new ApiError(500, "failed"))).toBe(false)
   })
 })
 

@@ -34,6 +34,7 @@ beforeEach(() => {
       if (url.startsWith("/api/v1/metrics/latest")) return jsonResponse(makeSnapshot())
       if (url.startsWith("/api/v1/metrics/history")) return jsonResponse([makeSnapshot()])
       if (url === "/api/v1/thresholds") return jsonResponse(makeThresholds())
+      if (url.startsWith("/api/v1/investigations")) return jsonResponse([])
       throw new Error(`Unexpected request: ${url}`)
     }),
   )
@@ -56,10 +57,10 @@ describe("App routes", () => {
     ["/investigations/12", "Investigation 12", "Investigations"],
     ["/learn", "Learn", "Learn"],
     ["/learn/load-average", "Lesson: load-average", "Learn"],
-  ])("renders %s inside the shell without dashboard controls", (path, heading, active) => {
+  ])("renders %s inside the shell without dashboard controls", async (path, heading, active) => {
     renderAt(path)
 
-    expect(screen.getByRole("heading", { level: 1, name: heading })).toBeInTheDocument()
+    expect(await screen.findByRole("heading", { level: 1, name: heading })).toBeInTheDocument()
     expect(activeLink()).toHaveTextContent(active)
     expect(screen.queryByRole("group", { name: "Dashboard controls" })).not.toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Change theme" })).toBeInTheDocument()
@@ -78,7 +79,7 @@ describe("App routes", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Learn" })).toBeInTheDocument()
 
     await userEvent.click(nav().getByRole("link", { name: "Investigations" }))
-    expect(screen.getByRole("heading", { level: 1, name: "Investigations" })).toBeInTheDocument()
+    expect(await screen.findByRole("heading", { level: 1, name: "Investigations" })).toBeInTheDocument()
 
     await userEvent.click(nav().getByRole("link", { name: "Dashboard" }))
     expect(await screen.findByRole("group", { name: "Dashboard controls" })).toBeInTheDocument()
