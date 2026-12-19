@@ -120,6 +120,58 @@ includes the routers. Database setup lives in
   without `DATABASE_URL` (tests need no database).
 - The database URL comes only from the `DATABASE_URL` environment variable.
 
+## Investigation engine: Implemented (API only)
+
+A deterministic, history-based analysis of one host over a time window, in
+the `app/investigations/` package. No AI, no agent diagnostics and no
+remediation: it only reads stored metrics.
+
+```text
+POST /api/v1/investigations
+  → service: host exists? → snapshots_in_window_query (host/time index)
+  → evidence.build_evidence: rows → Samples → EvidenceBundle
+  → engine.run_rules: 13 pure rules → Findings (sorted, versioned)
+  → one transaction: investigation + all findings (rollback on any failure)
+```
+
+- **Pure core.** `evidence.py`, `rules/` and `engine.py` never touch the
+  database, so every rule is tested with hand-built samples. Rules never read
+  each other's results; a correlation rule (iowait and disk I/O) reads both
+  metrics from the evidence itself.
+- **Coverage against the expected interval.** The agent's expected interval
+  (6 s) is configured in `INVESTIGATION_LIMITS` and recorded with each
+  investigation. Coverage is samples received ÷ samples expected, so an
+  outage or sparse reporting can never look like complete data; observed
+  intervals are only used to find gaps (including before the first and after
+  the last sample).
+- **Unknown is never healthy.** A metric needs at least 10 values covering at
+  least 50 % of the expected samples; otherwise its rule is `unknown`, with
+  the exact reason in its reasoning. `overall_status` is the worst status of
+  the health findings (the evidence-coverage finding is excluded); it is
+  `unknown` when none could be evaluated, and `status_counts` always shows how
+  many findings were unknown.
+- **Statuses:** `critical` > `warning` > `info` (notable, not a problem) >
+  `ok`, plus `unknown`.
+- **Rules (v1):** evidence coverage; CPU utilisation, load per logical CPU,
+  iowait, user/system split, steal; memory pressure (usage is already
+  measured from *available* memory, so cache is never counted; critical only
+  with active swap-in) and swap; disk space, inodes, I/O activity (never a
+  warning alone: device capacity is unknown) and iowait correlation (a
+  *likely* bottleneck, never a confirmed cause; too few paired samples or
+  constant values give unknown or an unevaluated check); per-interface
+  network errors and drops.
+- **Built for learning.** Each finding has structured `observations` (stable
+  key, metric, aggregation, value, unit), `reasoning` (each check with value,
+  operator, threshold and passed / failed / not evaluated), `evidence_refs`
+  (series, peak snapshot, device, interface, time window) and a `lesson_key`.
+  Lesson text and read-only Linux commands live outside the engine (Phase 3);
+  named devices and interfaces in the references let lessons show the exact
+  command to run.
+- **Reproducible.** Each investigation stores `ENGINE_VERSION`, each finding
+  its `rule_version`, and `evidence_summary` holds the limits used.
+- A rule that raises an exception is logged and reported as `unknown`; the
+  rest of the investigation still completes.
+
 ## Database (data tier): Implemented
 
 - PostgreSQL 18 in Docker Compose, data in the `montra_pgdata` volume,
@@ -143,6 +195,10 @@ includes the routers. Database setup lives in
 - The `servers` table existed before Alembic was introduced. Such a database
   is marked with `alembic stamp 0001` (no schema change) and then upgraded
   normally; a fresh database runs all migrations.
+  - `0005` creates `investigations` and `investigation_findings` (foreign
+    key with `ON DELETE CASCADE`, one finding per rule per investigation).
+    Enum-like columns are plain strings validated by the API, so later phases
+    can add values without a migration. Existing tables are untouched.
 - **Planned:** linking snapshots to `servers`.
 
 ## Frontend (presentation tier): Implemented

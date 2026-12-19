@@ -16,6 +16,9 @@ Implemented:
   metric the system can't provide is sent as `null`, never `0`.
 - **Backend** (`backend/`): FastAPI with SQLAlchemy 2.x and Alembic.
   Stores snapshots in PostgreSQL and serves the latest snapshot and history.
+  A deterministic **investigation engine** analyses one host's stored history
+  over a time window with CPU, memory, disk and network rules and stores the
+  findings (API only so far; no investigation UI yet).
 - **Database**: PostgreSQL 18 in Docker Compose, schema managed by Alembic
   migrations.
 - **Frontend** (`frontend/`): React dashboard with live-updating stat tiles,
@@ -51,10 +54,11 @@ montra/
 │   ├── app/
 │   │   ├── main.py           # FastAPI application, GET / and GET /health
 │   │   ├── metrics.py        # Metrics API: models, POST, GET latest/history
-│   │   ├── thresholds.py     # Health thresholds (single source of truth), GET thresholds
+│   │   ├── thresholds.py     # Health thresholds and investigation limits (single source of truth)
+│   │   ├── investigations/   # Evidence, rules, engine, storage and API for investigations
 │   │   ├── models.py         # SQLAlchemy tables (metric_snapshots, servers)
 │   │   └── database.py       # DATABASE_URL, engine, sessions, get_db()
-│   ├── alembic/              # Database migrations (0001–0004)
+│   ├── alembic/              # Database migrations (0001–0005)
 │   ├── alembic.ini
 │   ├── tests/                # pytest tests (no database needed)
 │   └── requirements.txt
@@ -144,6 +148,9 @@ backend needs no CORS configuration.
 | GET | `/api/v1/metrics/latest?hostname=` | Newest snapshot (optionally for one host); `404` if none |
 | GET | `/api/v1/metrics/history?limit=&hostname=` | Newest `limit` snapshots (default 100, max 1000), oldest first |
 | GET | `/api/v1/thresholds` | Health thresholds: `{"cpu": {"warning": 75, "critical": 90}, "memory": ..., "disk": ...}` |
+| POST | `/api/v1/investigations` | Investigate a host: `{"hostname", "scope": "all"\|"cpu"\|"memory"\|"disk"\|"network", "window_minutes": 5–1440 (15), "window_end"?}` → `201` with findings; `404` for an unknown host |
+| GET | `/api/v1/investigations?hostname=&limit=` | Recent investigations, newest first (summaries; default 20, max 100) |
+| GET | `/api/v1/investigations/{id}` | One investigation with all findings, most severe first; `404` if missing |
 
 Timestamps are ISO 8601 in UTC. Interactive documentation is at
 <http://127.0.0.1:8000/docs>.

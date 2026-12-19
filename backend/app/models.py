@@ -5,9 +5,21 @@ Not to be confused with the Pydantic models in metrics.py, which describe API re
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, Float, Identity, Index, Integer, String, text
+from sqlalchemy import (
+    BigInteger,
+    DateTime,
+    Float,
+    ForeignKey,
+    Identity,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
 
@@ -97,3 +109,70 @@ class MetricSnapshotRecord(Base):
     # Per-interface errors/drops: a variable-length list always read with its snapshot, so
     # JSONB instead of a child table. none_as_null stores Python None as SQL NULL, not JSON null.
     network_interfaces: Mapped[list[dict] | None] = mapped_column(JSONB(none_as_null=True))
+
+
+class InvestigationRecord(Base):
+    """One completed investigation of a host over a time window (created by migration 0005).
+
+    The investigation and all its findings are written in one transaction, so a stored
+    investigation always has its complete set of findings.
+    """
+
+    __tablename__ = "investigations"
+    __table_args__ = (
+        # Serves "recent investigations for this host" (GET /api/v1/investigations?hostname=).
+        Index("ix_investigations_hostname_requested_at", "hostname", "requested_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    hostname: Mapped[str] = mapped_column(String(255))
+    # all | cpu | memory | disk | network (validated by the API; no CHECK constraint, so
+    # Phase 4 can add values without a migration).
+    scope: Mapped[str] = mapped_column(String(16))
+    # completed (Phase 4 will add pending / collecting / expired).
+    status: Mapped[str] = mapped_column(String(16))
+    # Worst health-finding status: critical | warning | info | ok | unknown.
+    overall_status: Mapped[str] = mapped_column(String(16))
+    window_start: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    window_end: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    requested_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP")
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    engine_version: Mapped[str] = mapped_column(String(32))
+    # {"critical": n, "warning": n, "info": n, "ok": n, "unknown": n}
+    status_counts: Mapped[dict] = mapped_column(JSONB)
+    # Samples, coverage, gaps and the exact limits used (see EvidenceBundle.summary()).
+    evidence_summary: Mapped[dict] = mapped_column(JSONB)
+
+    findings: Mapped[list["InvestigationFindingRecord"]] = relationship(
+        back_populates="investigation",
+        cascade="all, delete-orphan",
+        order_by="InvestigationFindingRecord.id",
+    )
+
+
+class InvestigationFindingRecord(Base):
+    """One rule's finding within an investigation (created by migration 0005)."""
+
+    __tablename__ = "investigation_findings"
+    __table_args__ = (
+        UniqueConstraint("investigation_id", "rule_id", name="uq_investigation_findings_investigation_rule"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    investigation_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("investigations.id", ondelete="CASCADE"), index=True
+    )
+    rule_id: Mapped[str] = mapped_column(String(64))
+    rule_version: Mapped[int] = mapped_column(Integer)
+    category: Mapped[str] = mapped_column(String(16))
+    status: Mapped[str] = mapped_column(String(16))
+    title: Mapped[str] = mapped_column(String(200))
+    summary: Mapped[str] = mapped_column(Text)
+    observations: Mapped[list[dict]] = mapped_column(JSONB)
+    reasoning: Mapped[list[dict]] = mapped_column(JSONB)
+    evidence_refs: Mapped[list[dict]] = mapped_column(JSONB)
+    lesson_key: Mapped[str] = mapped_column(String(64))
+
+    investigation: Mapped[InvestigationRecord] = relationship(back_populates="findings")
