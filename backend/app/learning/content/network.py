@@ -51,7 +51,7 @@ NETWORK_ERRORS = Lesson(
         "warning": "Either some errors occurred (damaged packets, worth checking even when rare), or packets were dropped frequently because the interface or host could not keep up.",
         "info": "A few packets were dropped. Occasional drops are common during traffic bursts or from unwanted packets and are not a problem by themselves.",
         "ok": "No errors or drops on any reported interface during the window.",
-        "unknown": "Montra had no usable per-interface counters: the agent did not report them (an older agent), reported no interfaces, or no complete interval was measured yet. This is not a healthy result.",
+        "unknown": "Montra had no usable per-interface counters: the agent did not report them (an older agent), too few samples had them (fewer than 10, or under half the window), it reported no interfaces, or no complete interval was measured yet. This is not a healthy result.",
     },
     commands=[
         Command(

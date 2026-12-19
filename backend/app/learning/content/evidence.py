@@ -30,9 +30,14 @@ EVIDENCE_COVERAGE = Lesson(
         "problem, that is worth investigating.",
     ],
     how_montra_measures=[
-        "Coverage is measured against the configured expected interval (6 seconds), which is stored "
-        "with every investigation. It is never measured against the spacing Montra happened to "
-        "observe, because an outage would stretch that spacing and make sparse data look complete.",
+        "Coverage is measured against a configured expected interval of 6 seconds, set in the "
+        "backend's investigation limits and stored in every investigation's evidence summary. "
+        "Expected samples are the window length divided by that interval. The interval is never "
+        "inferred from the spacing of the samples that arrived, because an outage would stretch "
+        "that spacing and make sparse data look complete.",
+        "Gaps are also measured against the configured interval (more than 3 × 6 = 18 seconds "
+        "without a sample). The observed spacing is only used to report the typical interval and to "
+        "note when the agent reported at a rate more than 50% away from the expected one.",
         "Each metric needs at least 10 values covering at least 50% of the expected samples before "
         "a rule may judge it. Below that, the rule's finding is unknown and its checks say exactly "
         "which requirement was not met.",

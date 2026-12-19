@@ -34,7 +34,7 @@ CPU_UTILISATION = Lesson(
         "programs feel sluggish and background jobs fall behind.",
         "High utilisation alone is not a problem. A batch job using every CPU is doing exactly what "
         "it should. It becomes a problem when demand is higher than capacity and work starts "
-        "queuing, which the load average and CPU pressure show more directly.",
+        "queuing, which CPU pressure and vmstat's `r` column show more directly.",
     ],
     how_montra_measures=[
         "Each sample measures CPU time over one second (psutil's `cpu_times_percent`, read from "
@@ -156,18 +156,24 @@ LOAD_AVERAGE = Lesson(
         "waiting for one. Tasks in uninterruptible sleep (state D) are blocked inside the kernel, "
         "almost always waiting for disk or network storage. Some kernel threads that sleep this way "
         "on purpose are left out.",
-        "These two kinds mean very different things. Runnable tasks compete for CPU time. D-state "
-        "tasks use no CPU at all while they wait, but they still raise the load. High load with "
-        "idle CPUs therefore points to storage, not to a CPU shortage.",
+        "These two kinds mean different things. Runnable tasks are CPU demand: when there are more "
+        "of them than CPUs, some must wait their turn. D-state tasks use no CPU while they wait; "
+        "they add to the load but are not competing for CPU time. A high load can come from CPU "
+        "contention, from tasks blocked on I/O, or from both, and the load number alone cannot tell "
+        "which.",
         "The three numbers (1, 5 and 15 minutes) are exponentially decaying averages, updated about "
         "every 5 seconds. They are not simple averages over those periods: recent samples weigh "
         "most, and a burst still shows in the 1-minute figure for a while after it ends.",
-        "Load only means something relative to the number of logical CPUs. A load of 4 is full use "
-        "on 4 CPUs, half use on 8, and a long queue on 2.",
+        "Load is usually compared with the number of logical CPUs. Load per CPU above 1 means more "
+        "tasks were runnable or blocked than there are CPUs. Whether that is CPU contention depends "
+        "on how much of the load is runnable: vmstat's `r` column counts runnable tasks and its `b` "
+        "column counts blocked ones, and CPU usage and iowait show the same split over time.",
     ],
     why_it_matters=[
-        "When load per CPU stays above 1, more tasks want to run (or are stuck waiting) than there "
-        "are CPUs to serve them. Every task gets less time and everything slows down.",
+        "When the runnable part of the load stays above the number of CPUs, tasks queue for CPU "
+        "time and everything slows down. When the blocked part dominates, the CPUs may be idle "
+        "while programs wait for storage: more CPUs would not help, but faster or less busy storage "
+        "would.",
         "Comparing the 1, 5 and 15-minute values shows the direction. A 1-minute value well above "
         "the 15-minute value means load is rising now; well below means it is easing off.",
     ],
@@ -182,9 +188,9 @@ LOAD_AVERAGE = Lesson(
         "finding and the commands below help separate them.",
     ],
     status_guidance={
-        "critical": "Load stayed at twice the number of CPUs or more. Either tasks queued heavily for CPU time, or many tasks were blocked on storage. Check CPU usage and iowait in this investigation to see which.",
-        "warning": "Load stayed at or above the number of CPUs, so tasks were waiting. If CPU usage was high too, they were competing for CPU time; if not, they were most likely blocked on I/O.",
-        "ok": "Load stayed below the number of CPUs most of the time, so tasks rarely had to wait.",
+        "critical": "Load stayed at twice the number of logical CPUs or more. That alone does not say whether tasks were competing for CPUs or blocked on I/O: high CPU usage at the same time points to CPU contention, while moderate CPU usage with high iowait points to tasks blocked on storage.",
+        "warning": "Load stayed at or above the number of logical CPUs, so tasks were waiting, either for a CPU or for I/O. High CPU usage at the same time points to CPU contention; moderate CPU usage with iowait points to tasks blocked on storage.",
+        "ok": "Load stayed below the number of logical CPUs most of the time, so few tasks had to wait for a CPU or for I/O.",
         "unknown": UNKNOWN_NEEDS_DATA + " Load is also unknown when the number of logical CPUs was not reported.",
     },
     commands=[
@@ -194,7 +200,7 @@ LOAD_AVERAGE = Lesson(
             purpose="Prints the load averages directly from the kernel. Compare them with the number of logical CPUs, which `nproc` prints.",
             example_output="6.12 4.87 2.95 9/812 48213",
             output_fields=[
-                OutputField(field="6.12 4.87 2.95", meaning="Load averages over 1, 5 and 15 minutes.", look_for="Divide by the CPU count: above 1 per CPU means waiting."),
+                OutputField(field="6.12 4.87 2.95", meaning="Load averages over 1, 5 and 15 minutes.", look_for="Divide by the CPU count. Above 1 per CPU means more tasks were runnable or blocked than there are CPUs; vmstat shows which."),
                 OutputField(field="9/812", meaning="Runnable scheduling entities (threads) right now / total threads. D-state tasks are not in the first number."),
                 OutputField(field="48213", meaning="The most recently created process ID."),
             ],
@@ -207,7 +213,7 @@ LOAD_AVERAGE = Lesson(
         Command(
             id="vmstat-run-queue",
             template="vmstat 1 5",
-            purpose="Separates the two parts of load: `r` counts runnable tasks and `b` counts tasks blocked in uninterruptible sleep.",
+            purpose="Separates the two parts of load. `r` counts runnable tasks (CPU demand) and `b` counts tasks blocked in uninterruptible sleep (usually waiting for I/O), so together they show what a high load average is made of.",
             example_output=(
                 "procs -----------memory---------- ---swap-- -----io---- -system-- -------cpu-------\n"
                 " r  b   swpd   free   buff  cache   si   so    bi    bo   in   cs us sy id wa st gu\n"
@@ -216,8 +222,8 @@ LOAD_AVERAGE = Lesson(
                 " 1  6      0 409876 143928 5120544    0    0  9766    84 1402 2730  5  3 54 38  0  0"
             ),
             output_fields=[
-                OutputField(field="r", meaning="Runnable tasks: running or waiting for a CPU.", look_for="Above the CPU count means CPU contention."),
-                OutputField(field="b", meaning="Tasks in uninterruptible sleep (D state), usually waiting for storage.", look_for="Consistently above 0 means tasks are stuck waiting for I/O."),
+                OutputField(field="r", meaning="Runnable tasks: running or waiting for a CPU.", look_for="Consistently above the CPU count: tasks are queuing for CPU time."),
+                OutputField(field="b", meaning="Tasks in uninterruptible sleep (D state), usually waiting for storage.", look_for="Consistently above 0: tasks are blocked on I/O. They raise the load without using CPU."),
                 OutputField(field="wa", meaning="Percent of CPU time idle while waiting for I/O."),
             ],
             look_for=[

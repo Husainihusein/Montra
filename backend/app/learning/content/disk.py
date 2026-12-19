@@ -44,9 +44,12 @@ DISK_SPACE = Lesson(
         "Each sample reads the usage of the filesystem holding `/` with psutil's `disk_usage`, the "
         "same calculation `df` uses. Montra watches only this one filesystem.",
         "The status comes from the latest sample, using the dashboard's thresholds: 80% is a warning "
-        "and 90% is critical. For windows of 30 minutes or more, Montra also fits a trend line to "
-        "the used space and, if it is growing, estimates the time until full. The growth rate is "
-        "reported but never changes the status, because short windows are too noisy to rely on.",
+        "and 90% is critical. For windows of 30 minutes or more, Montra also fits a straight line "
+        "(least squares) to the used space over the window and reports the growth rate in GB per "
+        "hour. If used space grew, it also reports the hours until full at that rate: free space "
+        "divided by the growth rate. This is a straight-line projection from one window, and real "
+        "growth is rarely steady. Neither number changes the status, because short windows are too "
+        "noisy to rely on.",
     ],
     status_guidance={
         "critical": "The filesystem is 90% or more full. Free space soon, before writes start failing: find the largest directories and any deleted files still held open.",

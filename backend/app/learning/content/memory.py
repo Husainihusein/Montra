@@ -27,6 +27,12 @@ LINUX_MEMORY = Lesson(
         "drops clean cache (cheap now, but those files must be read from disk again later), writes "
         "out modified file data, and moves rarely used program memory to swap if swap exists. If "
         "that is still not enough, the out-of-memory (OOM) killer ends a process to free memory.",
+        "The OOM killer chooses the process with the highest OOM score. The score is based mainly "
+        "on how much memory the process uses (in RAM, in swap and for page tables) and is adjusted "
+        "by its `oom_score_adj` setting, which administrators use to protect important services or "
+        "mark expendable ones. The largest process is often chosen, but not necessarily. Inside a "
+        "container or another memory-limited cgroup, the choice is made among that group's "
+        "processes when the group reaches its own limit.",
         "The kernel does not simply empty the cache first and swap afterwards. It balances "
         "reclaiming cache against swapping program memory, guided by how recently each was used and "
         "by the `vm.swappiness` setting. A machine can swap out idle program memory while plenty of "
@@ -35,8 +41,8 @@ LINUX_MEMORY = Lesson(
     why_it_matters=[
         "Under memory pressure everything slows down: programs stall while the kernel reclaims "
         "memory, files that were cached must be read from disk again, and swapped-out memory has to "
-        "be read back. If pressure continues, the OOM killer ends processes, often the largest one, "
-        "which may be the most important.",
+        "be read back. If pressure continues, the OOM killer ends processes, and the one it picks "
+        "may be an important service unless its OOM score has been adjusted.",
         "Spotting pressure early leaves time to act: find which processes are growing, add memory, "
         "or limit what runs on the machine.",
     ],
@@ -45,8 +51,8 @@ LINUX_MEMORY = Lesson(
         "`/proc/meminfo`. Reclaimable cache therefore never counts as used: high usage in Montra "
         "means genuinely little memory left.",
         "The rule gives a warning when usage stays at or above 80% (in at least 80% of samples). "
-        "Critical needs two things: usage sustained at or above 90%, and active swap-in (pages read "
-        "back from swap faster than 0.1 MB/s in at least a quarter of samples). Without swap "
+        "Critical needs two things: usage sustained at or above 90%, and active swap-in (swap-in at "
+        "or above 0.1 MB/s in at least a quarter of samples). Without swap "
         "activity it stays a warning. If swap activity was not reported, it is judged on usage "
         "alone.",
     ],
@@ -129,7 +135,8 @@ LINUX_MEMORY = Lesson(
     terms=[
         Term(term="Page cache", definition="Memory holding recently used file contents, reclaimable when programs need memory."),
         Term(term="Available memory", definition="The kernel's estimate of memory new programs can use without swapping."),
-        Term(term="OOM killer", definition="The kernel mechanism that ends a process when memory cannot be freed any other way."),
+        Term(term="OOM killer", definition="The kernel mechanism that ends the process with the highest OOM score when memory cannot be freed any other way."),
+        Term(term="OOM score", definition="A per-process value, mainly based on memory use and adjusted by oom_score_adj, that decides which process the OOM killer ends."),
     ],
     environment_notes=[
         EnvironmentNote(environment="wsl2", note="WSL2 runs in a virtual machine that by default gets about half of Windows' memory (configurable with `memory=` in .wslconfig). Montra measures the virtual machine's memory, not Windows'."),
@@ -155,8 +162,9 @@ SWAP = Lesson(
         "back from disk (a major page fault). Swap-in is therefore the signal to watch. When the "
         "kernel keeps swapping pages out and reading them back in, the machine is thrashing: it "
         "spends its time moving memory instead of doing work.",
-        "`vm.swappiness` (default 60) tells the kernel how willing it is to swap program memory "
-        "rather than drop cache. It is not a percentage of RAM at which swapping starts, a common "
+        "`vm.swappiness` tells the kernel how willing it is to swap program memory rather than drop "
+        "cache. A common default is 60, but the actual default depends on the distribution and "
+        "configuration. It is not a percentage of RAM at which swapping starts, a common "
         "misunderstanding.",
     ],
     why_it_matters=[
@@ -170,15 +178,15 @@ SWAP = Lesson(
         "the kernel's `pswpin` and `pswpout` counters in `/proc/vmstat`, converted to MB/s between "
         "samples using the system's page size.",
         "No swap configured is info. Swap configured but no activity data gives unknown. Average "
-        "swap-in of 1 MB/s or more is critical. Swap-in above 0.1 MB/s in at least a quarter of "
-        "samples is a warning. Swap in use but rarely read back is info, and swap unused is ok.",
+        "swap-in of 1 MB/s or more is critical. Swap-in at or above 0.1 MB/s in at least a quarter "
+        "of samples is a warning. Swap in use but rarely read back is info, and swap unused is ok.",
     ],
     status_guidance={
         "critical": "Pages were constantly read back from swap: the machine was thrashing. Programs repeatedly stopped and waited for disk. Reduce memory use or add RAM.",
         "warning": "The kernel kept reading pages back from swap. Memory is tight enough to slow programs down; check memory pressure and the largest processes.",
         "info": "Either no swap is configured, or swap holds idle pages that are rarely read back. Idle pages in swap are harmless. Without swap, memory pressure leads to the OOM killer sooner.",
         "ok": "No swap was in use and nothing was read back from it.",
-        "unknown": "Swap is configured, but Montra had no swap activity data (an older agent, or counters the system could not provide), so it cannot tell whether swap is being read back. This is not a healthy result.",
+        "unknown": "Montra did not have enough swap data to judge it. Either swap size and usage were missing (an older agent, or too few samples), or swap is configured but there was no swap activity data, so Montra cannot tell whether swap is being read back. This is not a healthy result.",
     },
     commands=[
         Command(
@@ -228,10 +236,10 @@ SWAP = Lesson(
             purpose="Prints vm.swappiness: how willing the kernel is to swap program memory instead of dropping cache.",
             example_output="60",
             output_fields=[
-                OutputField(field="60", meaning="The setting, from 0 to 200. Lower values prefer dropping cache; higher values swap more readily."),
+                OutputField(field="60", meaning="The current setting: 0 to 200 on kernels 5.8 and later, 0 to 100 before. Lower values prefer dropping cache; higher values swap more readily."),
             ],
             look_for=["Not a threshold: 60 does not mean swapping starts at 60% memory use."],
-            healthy_looks_like="The distribution default (usually 60) suits most machines.",
+            healthy_looks_like="Whatever value the distribution or administrator configured is usually fine; change it only for a measured reason.",
         ),
     ],
     terms=[

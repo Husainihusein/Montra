@@ -128,3 +128,103 @@ def test_example_outputs_are_anonymised(key, command) -> None:
         assert DOCUMENTATION_MACS.match(mac), f"{command.id}: use a documentation MAC (00:00:5e:00:53:xx), not {mac}"
     for address in IPV4.findall(command.example_output):
         assert address.startswith(("192.0.2.", "198.51.100.", "203.0.113.", "127.")), f"{command.id}: {address}"
+
+
+# --- Lessons must describe the implemented rules -------------------------------------
+# Each lesson quotes the numbers its rule uses. If a limit changes, these tests fail so the
+# lesson is updated together with the rule (and given a new version once lessons are in use).
+
+from app.thresholds import INVESTIGATION_LIMITS as L  # noqa: E402
+from app.thresholds import THRESHOLDS as T  # noqa: E402
+
+
+def lesson_text(key: str) -> str:
+    item = LESSONS.get(key)
+    return " ".join([*item.concept, *item.why_it_matters, *item.how_montra_measures, *item.status_guidance.values()])
+
+
+QUOTED_LIMITS = [
+    # (lesson, implemented value, how the lesson writes it)
+    ("evidence-coverage", L.expected_interval_seconds, "6 seconds"),
+    ("evidence-coverage", L.gap_factor * L.expected_interval_seconds, "18 seconds"),
+    ("evidence-coverage", L.min_samples, "at least 10 values"),
+    ("evidence-coverage", L.min_coverage, "at least 50% of the expected samples"),
+    ("reading-findings", L.sustained_fraction, "at least 80% of the window"),
+    ("cpu-utilisation", (T.cpu.warning, T.cpu.critical), "75% for a warning and 90% for critical"),
+    ("cpu-utilisation", L.sustained_fraction, "at least 80% of samples"),
+    ("load-average", (L.load_per_core.warning, L.load_per_core.critical), "at or above 1 per CPU"),
+    ("load-average", L.load_per_core.critical, "at or above 2 per CPU"),
+    ("iowait", (L.iowait_percent.warning, L.iowait_percent.critical), "10% or more is a warning and 25% or more is critical"),
+    ("cpu-time-split", (T.cpu.warning, L.kernel_heavy_share), "75%"),
+    ("cpu-time-split", L.kernel_heavy_share, "at least half of user plus system time"),
+    ("cpu-steal", (L.steal_percent.warning, L.steal_percent.critical), "5% or more is a warning, and 10% or more is critical"),
+    ("linux-memory", (T.memory.warning, T.memory.critical), "at or above 80%"),
+    ("linux-memory", T.memory.critical, "sustained at or above 90%"),
+    ("linux-memory", (L.swap_active_mb_s, L.swap_active_fraction), "at or above 0.1 MB/s in at least a quarter of samples"),
+    ("swap", L.swap_in_critical_mb_s, "1 MB/s or more is critical"),
+    ("swap", (L.swap_active_mb_s, L.swap_active_fraction), "at or above 0.1 MB/s in at least a quarter"),
+    ("disk-space", (T.disk.warning, T.disk.critical), "80% is a warning and 90% is critical"),
+    ("disk-space", L.disk_growth_min_window_minutes, "30 minutes or more"),
+    ("inodes", (L.inodes_percent.warning, L.inodes_percent.critical), "80% of inodes used is a warning and 90% is critical"),
+    ("disk-io", (L.disk_notable_mb_s, L.disk_notable_iops), "50 MB/s or more, or 300 IOPS or more"),
+    ("iowait-and-disk", L.iowait_percent.warning, "reached 10%"),
+    ("iowait-and-disk", L.min_paired_samples, "at least 10 pairs"),
+    ("iowait-and-disk", (L.disk_notable_iops, L.disk_notable_mb_s), "300 IOPS or 50 MB/s"),
+    ("iowait-and-disk", L.correlation_strong, "0.5 or more"),
+    ("network-errors", L.network_frequent_fraction, "at least 25% of intervals"),
+]
+EXPECTED_VALUES = {
+    "6 seconds": 6.0, "18 seconds": 18.0, "at least 10 values": 10, "at least 50% of the expected samples": 0.5,
+    "at least 80% of the window": 0.8, "75% for a warning and 90% for critical": (75, 90),
+    "at least 80% of samples": 0.8, "at or above 1 per CPU": (1, 2), "at or above 2 per CPU": 2,
+    "10% or more is a warning and 25% or more is critical": (10, 25), "75%": (75, 0.5),
+    "at least half of user plus system time": 0.5, "5% or more is a warning, and 10% or more is critical": (5, 10),
+    "at or above 80%": (80, 90), "sustained at or above 90%": 90,
+    "at or above 0.1 MB/s in at least a quarter of samples": (0.1, 0.25), "1 MB/s or more is critical": 1.0,
+    "at or above 0.1 MB/s in at least a quarter": (0.1, 0.25), "80% is a warning and 90% is critical": (80, 90),
+    "30 minutes or more": 30, "80% of inodes used is a warning and 90% is critical": (80, 90),
+    "50 MB/s or more, or 300 IOPS or more": (50, 300), "reached 10%": 10, "at least 10 pairs": 10,
+    "300 IOPS or 50 MB/s": (300, 50), "0.5 or more": 0.5, "at least 25% of intervals": 0.25,
+}
+
+
+@pytest.mark.parametrize(("key", "implemented", "phrase"), QUOTED_LIMITS, ids=lambda v: v if isinstance(v, str) else None)
+def test_lessons_quote_the_implemented_limits(key, implemented, phrase) -> None:
+    assert phrase in lesson_text(key), f"{key} no longer says {phrase!r}"
+    assert implemented == pytest.approx(EXPECTED_VALUES[phrase]), f"{key}: the rule now uses {implemented}; update the lesson"
+
+
+def test_coverage_lesson_says_the_interval_is_configured_stored_and_never_inferred() -> None:
+    text = lesson_text("evidence-coverage")
+    assert "stored in every investigation's evidence summary" in text
+    assert "never inferred from the spacing" in text
+
+
+def test_load_lesson_separates_runnable_from_blocked_tasks() -> None:
+    item = LESSONS.get("load-average")
+    text = lesson_text("load-average")
+    assert "cannot tell which" in text
+    assert "not competing for CPU time" in text
+    assert {"vmstat-run-queue", "ps-d-state"} <= {command.id for command in item.commands}
+    # Load above 1 per CPU is never described as CPU contention by itself.
+    assert "Above the CPU count means CPU contention" not in str(item.model_dump())
+
+
+def test_memory_lesson_explains_oom_scoring() -> None:
+    text = lesson_text("linux-memory")
+    assert "highest OOM score" in text and "oom_score_adj" in text
+    assert "but not necessarily" in text
+    assert "often the largest one" not in text
+
+
+def test_swappiness_default_is_not_stated_as_universal() -> None:
+    dumped = str(LESSONS.get("swap").model_dump())
+    assert "A common default is 60, but the actual default depends on the distribution" in dumped
+    assert "(default 60)" not in dumped and "usually 60" not in dumped
+
+
+def test_disk_lesson_describes_the_implemented_growth_projection() -> None:
+    text = lesson_text("disk-space")
+    assert "growth rate in GB per hour" in text
+    assert "free space divided by the growth rate" in text
+    assert "straight-line projection" in text
