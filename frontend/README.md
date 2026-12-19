@@ -16,7 +16,7 @@ npm run build       # production build into dist/
 
 | Path | Purpose |
 |------|---------|
-| `src/api/` | `types.ts` mirrors the backend response models (hand-written; `src/test/investigation-fixture.ts`, a real response, keeps the investigation types aligned); `client.ts` wraps `fetch` (`getJson`, `postJson`, `ApiError` with 422 field errors, `NetworkError`); `metrics.ts`, `thresholds.ts` and `investigations.ts` have one function per endpoint |
+| `src/api/` | `types.ts` mirrors the backend response models (hand-written; `src/test/investigation-fixture.ts`, a trimmed real response, keeps the investigation types aligned); `client.ts` wraps `fetch` (`getJson`, `postJson`, `ApiError` with 422 field errors, `NetworkError`); `metrics.ts`, `thresholds.ts` and `investigations.ts` have one function per endpoint |
 | `src/hooks/use-metrics.ts` | TanStack Query hooks: default host, latest snapshot, history (polling) |
 | `src/hooks/use-investigations.ts` | Investigation list, one investigation (cached for good: it never changes) and creation (never retried; refreshes the history) |
 | `src/hooks/use-thresholds.ts` | Health thresholds from `GET /api/v1/thresholds`: fetched once; retried every 10 s while failing |
@@ -24,7 +24,7 @@ npm run build       # production build into dist/
 | `src/app/` | React Router routes (`routes.tsx`: `/`, `/investigations`, `/investigations/:id`, `/learn`, `/learn/:key`, not found), `AppShell` (header navigation and theme), placeholders for pages still to be built |
 | `src/components/dashboard/` | `Dashboard`, `DashboardToolbar` (time range, refresh interval, connection status), `Panel`, `StatTile`, `TimeSeriesChart`, `HostSummary`, `RecentSamplesTable`, loading/empty/unreachable states |
 | `src/lib/investigation-status.ts` | Investigation status vocabulary (Critical, Warning, Info, OK, Unknown) and `worstStatus` |
-| `src/components/investigations/` | `StatusBadge` |
+| `src/components/investigations/` | `StatusBadge` (icon plus visible label; `showDescription` adds the meaning as visible text) and `StatusLegend` (every status with its meaning) |
 | `src/components/theme/` | `ThemeProvider`, `useTheme`, `ThemeToggle` |
 | `src/components/ui/` | shadcn/ui components (generated; edit with care) |
 | `src/index.css` | Tailwind setup and all theme tokens |

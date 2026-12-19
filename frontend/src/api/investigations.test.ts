@@ -8,6 +8,7 @@ import {
   listInvestigations,
 } from "@/api/investigations"
 import { jsonResponse, makeInvestigation } from "@/test/fixtures"
+import { worstStatus } from "@/lib/investigation-status"
 import { REAL_INVESTIGATION } from "@/test/investigation-fixture"
 
 function mockFetch(response: () => Response) {
@@ -90,5 +91,34 @@ describe("investigation types against a real backend response", () => {
   it("contains no real host name", () => {
     expect(JSON.stringify(REAL_INVESTIGATION)).not.toMatch(/LAPTOP/i)
     expect(REAL_INVESTIGATION.hostname).toBe("montra-dev")
+  })
+})
+
+describe("trimmed real fixture keeps the response's structural variety", () => {
+  const findings = REAL_INVESTIGATION.findings
+  const checks = findings.flatMap((finding) => finding.reasoning)
+  const observations = findings.flatMap((finding) => finding.observations)
+  const refs = findings.flatMap((finding) => finding.evidence_refs)
+  const kindOf = (value: unknown) => (value === null ? "null" : typeof value)
+
+  it("covers every category and every evidence reference kind", () => {
+    expect(new Set(findings.map((finding) => finding.category))).toEqual(new Set(["evidence", "cpu", "memory", "disk", "network"]))
+    expect(new Set(refs.map((ref) => ref.kind))).toEqual(new Set(["series", "snapshot", "device", "interface", "window"]))
+  })
+
+  it("covers observation values that are numbers, strings and null", () => {
+    expect(new Set(observations.map((observation) => kindOf(observation.value)))).toEqual(new Set(["number", "string", "null"]))
+  })
+
+  it("covers checks that passed, failed and could not be evaluated", () => {
+    expect(new Set(checks.map((check) => check.passed))).toEqual(new Set([true, false, null]))
+  })
+
+  it("has status counts and an overall status consistent with its findings", () => {
+    const counted = Object.fromEntries(Object.keys(REAL_INVESTIGATION.status_counts).map((status) => [status, 0]))
+    for (const finding of findings) counted[finding.status] += 1
+    expect(REAL_INVESTIGATION.status_counts).toEqual(counted)
+    const health = findings.filter((finding) => finding.category !== "evidence").map((finding) => finding.status)
+    expect(REAL_INVESTIGATION.overall_status).toBe(worstStatus(health))
   })
 })

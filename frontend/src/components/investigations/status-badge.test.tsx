@@ -1,9 +1,9 @@
-import { render, screen } from "@testing-library/react"
+import { render, screen, within } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
 
 import type { InvestigationStatus } from "@/api/types"
-import { StatusBadge } from "@/components/investigations/status-badge"
-import { INVESTIGATION_STATUSES } from "@/lib/investigation-status"
+import { StatusBadge, StatusLegend } from "@/components/investigations/status-badge"
+import { INVESTIGATION_STATUSES, STATUS_COPY } from "@/lib/investigation-status"
 
 function iconOf(status: InvestigationStatus) {
   const { container } = render(<StatusBadge status={status} />)
@@ -56,9 +56,32 @@ describe("StatusBadge", () => {
     expect(icon.getAttribute("class")).not.toMatch(/status-ok/)
   })
 
-  it("describes the status on hover", () => {
-    const { badge } = iconOf("unknown")
+  it("does not rely on hover: no title tooltip", () => {
+    for (const status of INVESTIGATION_STATUSES) {
+      const { container } = render(<StatusBadge status={status} />)
+      expect(container.querySelector("[title]")).toBeNull()
+    }
+  })
 
-    expect(badge).toHaveAttribute("title", expect.stringContaining("not a healthy result"))
+  it("can show what the status means as visible text", () => {
+    render(<StatusBadge status="unknown" showDescription />)
+
+    expect(screen.getByText("Unknown")).toBeVisible()
+    expect(screen.getByText(STATUS_COPY.unknown.description)).toBeVisible()
+  })
+})
+
+describe("StatusLegend", () => {
+  it("lists every status with its label and meaning as visible text", () => {
+    const { container } = render(<StatusLegend />)
+
+    const legend = container.querySelector("dl")!
+    expect(legend).toHaveAccessibleName("What the statuses mean")
+    for (const status of INVESTIGATION_STATUSES) {
+      expect(within(legend).getByText(STATUS_COPY[status].label)).toBeVisible()
+      expect(within(legend).getByText(STATUS_COPY[status].description)).toBeVisible()
+    }
+    expect(within(legend).getAllByRole("term")).toHaveLength(5)
+    expect(within(legend).getAllByRole("definition")).toHaveLength(5)
   })
 })
