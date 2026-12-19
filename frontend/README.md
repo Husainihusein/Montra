@@ -1,0 +1,41 @@
+# Montra frontend
+
+The Montra monitoring dashboard: React, TypeScript and Vite, styled with
+Tailwind CSS v4 and shadcn/ui, charts with Recharts, data with TanStack Query.
+
+```bash
+npm install
+npm run dev         # http://localhost:5173 (expects the backend on 127.0.0.1:8000)
+npm test            # Vitest + React Testing Library
+npm run typecheck   # TypeScript
+npm run lint        # ESLint
+npm run build       # production build into dist/
+```
+
+## Structure
+
+| Path | Purpose |
+|------|---------|
+| `src/api/` | `types.ts` mirrors the backend response model; `client.ts` wraps `fetch` (`ApiError` / `NetworkError`); `metrics.ts` has one function per endpoint |
+| `src/hooks/use-metrics.ts` | TanStack Query hooks: default host, latest snapshot, history (polling) |
+| `src/lib/` | Formatting, health thresholds, chart data with gap detection, the shared `QueryClient` |
+| `src/components/dashboard/` | `Dashboard`, `Panel`, `StatTile`, `TimeSeriesChart`, `HostSummary`, `RecentSamplesTable`, loading/empty/unreachable states |
+| `src/components/layout/` | `AppHeader`: time range, refresh interval, connection status, theme |
+| `src/components/theme/` | `ThemeProvider`, `useTheme`, `ThemeToggle` |
+| `src/components/ui/` | shadcn/ui components (generated; edit with care) |
+| `src/index.css` | Tailwind setup and all theme tokens |
+
+## Theme
+
+All colours are semantic CSS variables in `src/index.css`: `:root` holds light
+values, `.dark` holds dark values, and `@theme inline` exposes them as Tailwind
+classes (`bg-panel`, `text-muted-foreground`, `text-status-critical`, ...).
+Components use only these names. Switching theme toggles the `dark` class on
+`<html>`; the choice (light / dark / system) is saved in `localStorage` under
+`montra-theme`, and an inline script in `index.html` applies it before the
+first paint.
+
+Chart series use `--chart-1` (blue) and `--chart-2` (orange), validated as a
+colourblind-safe pair on both panel surfaces. Status colours
+(`--status-ok/warning/critical`) are reserved for health and always appear
+with an icon and a text label.

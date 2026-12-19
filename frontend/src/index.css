@@ -1,0 +1,140 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/inter";
+
+/* `dark:` utilities apply inside an element with the .dark class (set on <html>). */
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * Theme tokens
+ * ------------
+ * Components use only these semantic names (bg-background, text-muted-foreground,
+ * border-border, text-status-critical, var(--chart-1) ...), never raw colours.
+ * :root holds the light values and .dark the dark values; switching theme only
+ * toggles the .dark class, and every component and chart recolours through CSS.
+ */
+:root {
+  color-scheme: light;
+
+  /* Surfaces & text: cool, near-neutral greys */
+  --background: #f7f8fa;          /* page */
+  --panel: #ffffff;               /* dashboard panels and chart surface */
+  --foreground: #1b1d22;
+  --muted: #f1f2f4;
+  --muted-foreground: #646873;    /* 5.6:1 on --panel */
+  --border: #e4e6ea;
+  --input: #e4e6ea;
+  --ring: #9aa0ab;
+
+  /* shadcn component roles */
+  --card: var(--panel);
+  --card-foreground: var(--foreground);
+  --popover: #ffffff;
+  --popover-foreground: var(--foreground);
+  --primary: #1b1d22;
+  --primary-foreground: #fafafa;
+  --secondary: var(--muted);
+  --secondary-foreground: var(--foreground);
+  --accent: #eceef1;
+  --accent-foreground: var(--foreground);
+  --destructive: #dc3c3d;
+
+  /*
+   * Data series: validated colourblind-safe slots (dataviz reference palette), stepped
+   * separately for each surface. Slot order is fixed: 1 = blue, 2 = orange.
+   * Light orange is 2.88:1 on white, so series always also carry a visible label.
+   */
+  --chart-1: #257de0;
+  --chart-2: #f47230;
+  --chart-grid: #eef0f2;
+  --chart-axis: var(--muted-foreground);
+
+  /* Status: reserved for state, always paired with an icon and a text label */
+  --status-ok: #0aac23;
+  --status-warning: #e09a00;
+  --status-critical: #dc3c3d;
+
+  --radius: 0.5rem;
+}
+
+.dark {
+  color-scheme: dark;
+
+  --background: #0e0f11;
+  --panel: #141518;
+  --foreground: #ecedef;
+  --muted: #1c1d21;
+  --muted-foreground: #9a9ea8;    /* 6.9:1 on --panel */
+  --border: #26282d;
+  --input: #2b2d33;
+  --ring: #4b4f58;
+
+  --popover: #18191c;
+  --primary: #ecedef;
+  --primary-foreground: #141518;
+  --accent: #1f2125;
+  --destructive: #eb6263;
+
+  --chart-1: #338ced;
+  --chart-2: #e76624;
+  --chart-grid: #1f2125;
+
+  --status-ok: #0aac23;
+  --status-warning: #fbb315;
+  --status-critical: #eb6263;
+}
+
+/* Expose the tokens as Tailwind colour utilities, e.g. bg-panel, text-status-ok. */
+@theme inline {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-heading: var(--font-sans);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-panel: var(--panel);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-grid: var(--chart-grid);
+  --color-chart-axis: var(--chart-axis);
+
+  --color-status-ok: var(--status-ok);
+  --color-status-warning: var(--status-warning);
+  --color-status-critical: var(--status-critical);
+
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    @apply font-sans antialiased;
+    /* Inter: tabular figures so changing numbers don't shift sideways. */
+    font-feature-settings: "cv11", "tnum";
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+}
