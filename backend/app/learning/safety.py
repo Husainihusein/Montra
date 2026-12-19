@@ -77,6 +77,13 @@ def _swapon(args: list[str]) -> str | None:
     return None if args and all(arg in ("--show", "-s", "--summary") for arg in args) else "only `swapon --show` is allowed"
 
 
+def _nstat(args: list[str]) -> str | None:
+    if "-s" not in args:
+        return "must use -s so nstat does not write its history file"
+    extra = [arg for arg in args if arg not in ("-a", "-s", "-z")]
+    return f"unexpected arguments {extra}" if extra else None
+
+
 def _du(args: list[str]) -> str | None:
     # -x (also inside combined flags such as -xh) keeps du on one filesystem, so it never
     # wanders into /proc or network mounts.
@@ -108,11 +115,13 @@ ALLOWED_PROGRAMS: dict[str, Callable[[list[str]], str | None]] = {
     "du": _du,
     "findmnt": _anything,
     "lsblk": _anything,
+    "lsof": _only("+L1"),  # deleted files still held open
     # network
     "ip": _ip,
     "ethtool": _ethtool,
     "ss": _only("-s", "-t", "-i", "-n", "-ti", "-tin", "-tn"),
-    "nstat": _only("-a", "-z", "-az", "-s"),
+    # nstat updates a history file unless -s (no update) is given.
+    "nstat": _nstat,
     # kernel files and text filters (pipes only)
     "cat": _kernel_files,
     "grep": _anything,

@@ -371,7 +371,7 @@ IOWAIT = Lesson(
         Term(term="iowait", definition="CPU idle time during which tasks were waiting for disk I/O."),
         Term(term="I/O pressure", definition="The share of time tasks were stalled waiting for I/O (from /proc/pressure/io)."),
     ],
-    related=["load-average"],
+    related=["iowait-and-disk", "disk-io", "load-average"],
 )
 
 CPU_TIME_SPLIT = Lesson(

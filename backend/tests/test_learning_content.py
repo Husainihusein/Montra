@@ -63,6 +63,22 @@ def test_lesson_content_cannot_contain_an_unsafe_command() -> None:
                 output_fields=[{"field": "f", "meaning": "m"}], look_for=["l"], healthy_looks_like="h")
 
 
+def test_every_rule_has_a_lesson() -> None:
+    missing = sorted(key for key in RULE_LESSON_KEYS if LESSONS.get(key) is None)
+
+    assert missing == []
+
+
+def test_all_fourteen_lessons_exist() -> None:
+    assert LESSONS.keys() == [
+        "reading-findings", "evidence-coverage",
+        "cpu-utilisation", "load-average", "iowait", "cpu-time-split", "cpu-steal",
+        "linux-memory", "swap",
+        "disk-space", "inodes", "disk-io", "iowait-and-disk",
+        "network-errors",
+    ]
+
+
 # --- Every lesson ----------------------------------------------------------------------
 
 

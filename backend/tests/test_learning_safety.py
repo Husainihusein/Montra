@@ -23,6 +23,8 @@ from app.learning.schemas import PLACEHOLDER_EXAMPLES, PLACEHOLDER_PATTERNS, pla
         "ip -s link show {interface}",
         "ethtool -S {interface}",
         "swapon --show",
+        "nstat -a -s -z | grep -E 'TcpRetransSegs|UdpRcvbufErrors'",
+        "lsof +L1",
     ],
 )
 def test_read_only_commands_are_allowed(template) -> None:
@@ -51,6 +53,7 @@ def test_read_only_commands_are_allowed(template) -> None:
         ("ethtool -K eth0 tso off", "not read-only"),
         ("swapon /dev/sdb", "only `swapon --show`"),
         ("du -h /", "must use -x"),
+        ("nstat -az", "history file"),
         ("du --max-depth=1 /", "must use -x"),
         ("vmstat | vmstat", "only text filters may follow a pipe"),
         ("head -5 /proc/meminfo", "only be used after a pipe"),
