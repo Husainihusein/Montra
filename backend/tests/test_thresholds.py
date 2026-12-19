@@ -43,3 +43,38 @@ def test_get_thresholds_returns_all_limits() -> None:
         "disk": {"warning": 80.0, "critical": 90.0},
     }
 
+
+
+def test_investigation_limits_are_valid_and_record_the_agent_interval() -> None:
+    from app.thresholds import INVESTIGATION_LIMITS
+
+    # 5 s agent sleep + 1 s CPU measurement.
+    assert INVESTIGATION_LIMITS.expected_interval_seconds == 6.0
+    assert INVESTIGATION_LIMITS.load_per_core.warning < INVESTIGATION_LIMITS.load_per_core.critical
+    # Serialisable, because every investigation stores the limits it used.
+    assert INVESTIGATION_LIMITS.model_dump()["iowait_percent"] == {"warning": 10.0, "critical": 25.0}
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("expected_interval_seconds", 0),
+        ("gap_factor", 1),
+        ("min_samples", 1),
+        ("min_coverage", 1.5),
+        ("sustained_fraction", 0),
+        ("min_paired_samples", 2),
+    ],
+)
+def test_investigation_limits_reject_invalid_values(field: str, value: float) -> None:
+    from app.thresholds import INVESTIGATION_LIMITS, InvestigationLimits
+
+    values = INVESTIGATION_LIMITS.model_dump()
+    values[field] = value
+
+    with pytest.raises(ValidationError):
+        InvestigationLimits(**values)
+
+
+def test_dashboard_thresholds_endpoint_is_unchanged_by_investigation_limits() -> None:
+    assert set(client.get("/api/v1/thresholds").json()) == {"cpu", "memory", "disk"}
