@@ -68,6 +68,13 @@ includes the routers. Database setup lives in
 - `GET /api/v1/metrics/latest` and `/history` share one query (newest first,
   `timestamp DESC, id DESC`, optional `hostname` filter); history is returned
   oldest first for charts.
+- `snapshots_in_window_query(hostname, start, end)` returns one host's
+  snapshots in a half-open time range `[start, end)`, oldest first. It is
+  not exposed as an endpoint yet; it is the basis for investigation windows.
+  A time window (rather than "the last N rows") means an agent outage shows
+  up as missing data instead of silently pulling in older samples. Both
+  times must be timezone-aware, so nothing depends on the database
+  session's timezone.
 - **Thresholds** (`app/thresholds.py`) are the single source of truth for
   health limits (CPU 75/90 %, memory 80/90 %, disk 80/90 %; a value exactly
   on a limit counts as reaching it). `GET /api/v1/thresholds` serves them to

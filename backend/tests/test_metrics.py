@@ -4,10 +4,12 @@ from unittest.mock import MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import Select
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import OperationalError
 
 from app.main import app
+from app.metrics import snapshots_in_window_query
 from app.models import MetricSnapshotRecord
 
 client = TestClient(app)
@@ -278,11 +280,15 @@ def make_record(
     return MetricSnapshotRecord(**values)
 
 
+def compiled(statement: Select) -> str:
+    """A SQLAlchemy statement as PostgreSQL text with values inlined."""
+    return str(statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
+
+
 def executed_sql(db_session: MagicMock) -> str:
     """The SQL the endpoint sent to session.scalars(), as PostgreSQL text with values inlined."""
     db_session.scalars.assert_called_once()
-    statement = db_session.scalars.call_args.args[0]
-    return str(statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
+    return compiled(db_session.scalars.call_args.args[0])
 
 
 ORDER_NEWEST_FIRST = "ORDER BY metric_snapshots.timestamp DESC, metric_snapshots.id DESC"
@@ -481,3 +487,52 @@ def test_empty_hostname_is_rejected(db_session: MagicMock, url: str) -> None:
     assert response.status_code == 422
     assert response.json()["detail"][0]["loc"] == ["query", "hostname"]
     db_session.scalars.assert_not_called()
+
+
+# --- snapshots_in_window_query (used by investigations) ----------------------
+
+WINDOW_START = datetime(2026, 12, 19, 10, 0, tzinfo=timezone.utc)
+WINDOW_END = datetime(2026, 12, 19, 10, 15, tzinfo=timezone.utc)
+
+
+def test_window_query_filters_by_host_and_half_open_time_range() -> None:
+    sql = compiled(snapshots_in_window_query("web-01", WINDOW_START, WINDOW_END))
+
+    assert "metric_snapshots.hostname = 'web-01'" in sql
+    assert "metric_snapshots.timestamp >= '2026-12-19 10:00:00+00:00'" in sql
+    assert "metric_snapshots.timestamp < '2026-12-19 10:15:00+00:00'" in sql
+    assert "LIMIT" not in sql
+
+
+def test_window_query_returns_oldest_first() -> None:
+    sql = compiled(snapshots_in_window_query("web-01", WINDOW_START, WINDOW_END))
+
+    assert sql.endswith("ORDER BY metric_snapshots.timestamp ASC, metric_snapshots.id ASC")
+
+
+def test_window_query_keeps_other_timezones_as_the_same_instant() -> None:
+    # 18:00 in UTC+8 is 10:00 UTC; PostgreSQL compares instants, not wall-clock text.
+    singapore = timezone(timedelta(hours=8))
+    start = datetime(2026, 12, 19, 18, 0, tzinfo=singapore)
+
+    sql = compiled(snapshots_in_window_query("web-01", start, WINDOW_END))
+
+    assert "metric_snapshots.timestamp >= '2026-12-19 18:00:00+08:00'" in sql
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [
+        (WINDOW_START.replace(tzinfo=None), WINDOW_END),
+        (WINDOW_START, WINDOW_END.replace(tzinfo=None)),
+    ],
+)
+def test_window_query_rejects_naive_datetimes(start: datetime, end: datetime) -> None:
+    with pytest.raises(ValueError, match="timezone-aware"):
+        snapshots_in_window_query("web-01", start, end)
+
+
+@pytest.mark.parametrize("end", [WINDOW_START, WINDOW_START - timedelta(seconds=1)])
+def test_window_query_rejects_empty_or_reversed_window(end: datetime) -> None:
+    with pytest.raises(ValueError, match="before end"):
+        snapshots_in_window_query("web-01", WINDOW_START, end)

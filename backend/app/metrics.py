@@ -181,6 +181,36 @@ def newest_snapshots_query(limit: int, hostname: str | None) -> Select[tuple[Met
     ).limit(limit)
 
 
+def snapshots_in_window_query(
+    hostname: str, start: datetime, end: datetime
+) -> Select[tuple[MetricSnapshotRecord]]:
+    """Build a query for one host's snapshots from `start` (inclusive) to `end` (exclusive), oldest first.
+
+    Used for time-based analysis such as investigations ("the last 15 minutes on host X").
+    A time window is more honest than "the last N rows": if the agent was offline, the window
+    simply holds fewer snapshots instead of silently reaching back to older data.
+
+    Both times must be timezone-aware. A naive datetime would be read in the database
+    session's timezone, which is a classic source of off-by-hours bugs. The half-open range
+    means consecutive windows never count the same snapshot twice. The query is served by the
+    ix_metric_snapshots_hostname_timestamp index.
+    """
+    if start.tzinfo is None or end.tzinfo is None:
+        raise ValueError("start and end must be timezone-aware datetimes")
+    if start >= end:
+        raise ValueError("start must be before end")
+
+    return (
+        select(MetricSnapshotRecord)
+        .where(
+            MetricSnapshotRecord.hostname == hostname,
+            MetricSnapshotRecord.timestamp >= start,
+            MetricSnapshotRecord.timestamp < end,
+        )
+        .order_by(MetricSnapshotRecord.timestamp.asc(), MetricSnapshotRecord.id.asc())
+    )
+
+
 # Optional ?hostname=... filter shared by both GET endpoints. Empty text is rejected (422).
 HostnameFilter = Annotated[
     str | None,
