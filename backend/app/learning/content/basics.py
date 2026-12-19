@@ -93,7 +93,7 @@ READING_FINDINGS = Lesson(
         Term(term="Sustained", definition="At or above a level in at least 80% of samples in the window."),
         Term(term="Threshold", definition="The value at which a check changes status, e.g. CPU usage of 75% for a warning."),
     ],
-    related=["evidence-coverage"],
+    related=["evidence-coverage", "cpu-utilisation"],
 )
 
 LESSONS = (READING_FINDINGS,)
