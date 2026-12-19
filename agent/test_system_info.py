@@ -17,7 +17,7 @@ from system_info import collect_snapshot, print_report
 class TestSnapshotJson(unittest.TestCase):
     def test_first_snapshot_is_json_serialisable(self) -> None:
         # The first snapshot has no previous reading, so throughput fields are None.
-        snapshot = collect_snapshot(None, None)
+        snapshot = collect_snapshot()
 
         json_text = json.dumps(snapshot)
         restored = json.loads(json_text)
@@ -29,8 +29,8 @@ class TestSnapshotJson(unittest.TestCase):
 
     def test_second_snapshot_is_json_serialisable(self) -> None:
         # The second snapshot uses the first one's readings, so throughput is calculated.
-        first = collect_snapshot(None, None)
-        second = collect_snapshot(first["network"], first["monotonic_time"])
+        first = collect_snapshot()
+        second = collect_snapshot(first)
 
         restored = json.loads(json.dumps(second))
 
@@ -43,7 +43,7 @@ class TestSnapshotTimestamp(unittest.TestCase):
     def setUpClass(cls) -> None:
         # collect_snapshot() takes ~1 second (CPU measurement), so collect once for all tests.
         cls.before = datetime.now(timezone.utc).replace(microsecond=0)
-        cls.snapshot = collect_snapshot(None, None)
+        cls.snapshot = collect_snapshot()
         cls.after = datetime.now(timezone.utc)
 
     def test_timestamp_is_iso_8601_text_with_utc_offset(self) -> None:
@@ -115,3 +115,36 @@ class TestReportTime(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSnapshotCounters(unittest.TestCase):
+    def test_snapshot_keeps_raw_counters_for_the_next_rates(self) -> None:
+        snapshot = collect_snapshot()
+
+        self.assertEqual(
+            snapshot["counters"]["network"],
+            {
+                "bytes_sent": snapshot["network"]["bytes_sent"],
+                "bytes_received": snapshot["network"]["bytes_received"],
+            },
+        )
+
+    def test_rates_use_the_previous_snapshots_counters(self) -> None:
+        first = collect_snapshot()
+        # Pretend 1 MB was sent since the previous snapshot by lowering its counter.
+        first["counters"]["network"] = dict(first["counters"]["network"])
+        first["counters"]["network"]["bytes_sent"] -= 1_000_000
+
+        second = collect_snapshot(first)
+
+        elapsed = second["network"]["elapsed_seconds"]
+        self.assertGreaterEqual(second["network"]["upload_mb_s"], 1 / elapsed)
+
+    def test_counter_reset_gives_no_rate(self) -> None:
+        first = collect_snapshot()
+        first["counters"]["network"] = {"bytes_sent": 10**15, "bytes_received": 10**15}
+
+        second = collect_snapshot(first)
+
+        self.assertIsNone(second["network"]["upload_mb_s"])
+        self.assertIsNone(second["network"]["download_mb_s"])

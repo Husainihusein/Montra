@@ -14,6 +14,7 @@ from api_client import METRICS_URL, build_payload, send_snapshot
 SNAPSHOT = {
     "timestamp": "2026-12-17T06:03:28+00:00",
     "monotonic_time": 18342.517,
+    "counters": {"network": {"bytes_sent": 48213004, "bytes_received": 913552210}},
     "system": {"hostname": "montra-dev", "os": "Linux 6.8.0-45-generic"},
     "cpu": {"usage_percent": 7.5, "logical_cores": 8, "physical_cores": None},
     "memory": {"total_gb": 15.5, "used_gb": 3.21, "available_gb": 11.87, "usage_percent": 23.4},
@@ -43,10 +44,16 @@ class TestBuildPayload(unittest.TestCase):
         self.assertNotIn("monotonic_time", payload)
         self.assertEqual(payload["system"], SNAPSHOT["system"])
 
+    def test_removes_internal_counters(self) -> None:
+        payload = build_payload(SNAPSHOT)
+
+        self.assertNotIn("counters", payload)
+
     def test_does_not_change_original_snapshot(self) -> None:
         build_payload(SNAPSHOT)
 
         self.assertIn("monotonic_time", SNAPSHOT)
+        self.assertIn("counters", SNAPSHOT)
 
 
 # print is patched so the tests don't clutter the output with agent messages.
@@ -80,6 +87,7 @@ class TestSendSnapshot(unittest.TestCase):
         body = json.loads(request.data.decode("utf-8"))
         self.assertEqual(body, build_payload(SNAPSHOT))
         self.assertNotIn("monotonic_time", body)
+        self.assertNotIn("counters", body)
         # Python None was sent as JSON null and comes back as None.
         self.assertIsNone(body["cpu"]["physical_cores"])
 

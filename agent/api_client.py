@@ -9,8 +9,9 @@ METRICS_URL = "http://127.0.0.1:8000/api/v1/metrics"
 # Seconds to wait for the backend before giving up on this snapshot.
 REQUEST_TIMEOUT = 5
 
-# Snapshot fields used only inside the agent, never sent to the backend.
-INTERNAL_FIELDS = {"monotonic_time"}
+# Snapshot fields used only inside the agent, never sent to the backend:
+# the monotonic clock and the raw cumulative counters used to calculate rates.
+INTERNAL_FIELDS = {"monotonic_time", "counters"}
 
 
 def build_payload(snapshot: dict) -> dict:

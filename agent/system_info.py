@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 import psutil
 
 from api_client import send_snapshot
+from linux_metrics import rate_per_second
 
 # Seconds to wait between snapshots. Change this to collect more or less often.
 COLLECTION_INTERVAL = 5
@@ -68,18 +69,17 @@ def get_network_info() -> dict[str, int]:
 
 
 def calculate_throughput_mb_s(
-    current_bytes: int, previous_bytes: int, elapsed_seconds: float
+    current_bytes: int | None, previous_bytes: int | None, elapsed_seconds: float | None
 ) -> float | None:
-    """Return throughput in MB/s (1 MB = 1,000,000 bytes), or None if it can't be calculated."""
-    if elapsed_seconds <= 0:
-        return None
+    """Return throughput in MB/s (1 MB = 1,000,000 bytes), or None if it can't be calculated.
 
-    bytes_transferred = current_bytes - previous_bytes
-    # A negative difference means the counter was reset (e.g. an interface restarted).
-    if bytes_transferred < 0:
+    None on the first snapshot, when no time has passed, or when the counter was reset
+    (a negative difference, e.g. an interface restarted).
+    """
+    bytes_per_second = rate_per_second(current_bytes, previous_bytes, elapsed_seconds)
+    if bytes_per_second is None:
         return None
-
-    return bytes_transferred / elapsed_seconds / 1_000_000
+    return bytes_per_second / 1_000_000
 
 
 def format_throughput(throughput_mb_s: float | None) -> str:
@@ -91,10 +91,12 @@ def format_throughput(throughput_mb_s: float | None) -> str:
     return f"{throughput_mb_s:.2f} MB/s"
 
 
-def collect_snapshot(
-    previous_network: dict[str, int] | None, previous_time: float | None
-) -> dict:
-    """Collect all metrics into one dictionary. Nothing is printed here."""
+def collect_snapshot(previous_snapshot: dict | None = None) -> dict:
+    """Collect all metrics into one dictionary. Nothing is printed here.
+
+    Rates (throughput and the like) compare this snapshot's cumulative counters with
+    `previous_snapshot`'s, so pass the snapshot returned last time (None the first time).
+    """
     system = get_system_info()
     cpu = get_cpu_info()
     memory = get_memory_info()
@@ -106,24 +108,30 @@ def collect_snapshot(
     # knows exactly which moment this is, whatever timezone the machine is set to.
     timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
-    # First snapshot: there is no earlier reading to compare against yet.
-    elapsed_seconds = None
-    upload_mb_s = None
-    download_mb_s = None
+    # Raw cumulative counters, kept for the next snapshot's rate calculations.
+    # Internal only: api_client.build_payload() removes them before sending.
+    counters = {"network": network}
 
-    if previous_network is not None and previous_time is not None:
-        elapsed_seconds = current_time - previous_time
-        upload_mb_s = calculate_throughput_mb_s(
-            network["bytes_sent"], previous_network["bytes_sent"], elapsed_seconds
-        )
-        download_mb_s = calculate_throughput_mb_s(
-            network["bytes_received"], previous_network["bytes_received"], elapsed_seconds
-        )
+    # First snapshot: there is no earlier reading to compare against yet, so every rate is None.
+    previous_counters: dict = {}
+    elapsed_seconds = None
+    if previous_snapshot is not None:
+        previous_counters = previous_snapshot["counters"]
+        elapsed_seconds = current_time - previous_snapshot["monotonic_time"]
+
+    previous_network = previous_counters.get("network", {})
+    upload_mb_s = calculate_throughput_mb_s(
+        network["bytes_sent"], previous_network.get("bytes_sent"), elapsed_seconds
+    )
+    download_mb_s = calculate_throughput_mb_s(
+        network["bytes_received"], previous_network.get("bytes_received"), elapsed_seconds
+    )
 
     return {
         "timestamp": timestamp,
         # Monotonic clock value, used only to measure time between snapshots.
         "monotonic_time": current_time,
+        "counters": counters,
         "system": system,
         "cpu": cpu,
         "memory": memory,
@@ -191,20 +199,17 @@ def run_monitoring_loop() -> None:
     print(f"Montra agent started. Collecting every {COLLECTION_INTERVAL} seconds.")
     print("Press Ctrl+C to stop.")
 
-    # The previous snapshot's network reading and time; empty until the first snapshot.
-    previous_network: dict[str, int] | None = None
-    previous_time: float | None = None
+    # The previous snapshot, whose counters the next one's rates are calculated from.
+    previous_snapshot: dict | None = None
 
     try:
         while True:
-            snapshot = collect_snapshot(previous_network, previous_time)
+            snapshot = collect_snapshot(previous_snapshot)
             print_report(snapshot)
             # A failed send is reported but does not stop the agent.
             send_snapshot(snapshot)
 
-            # Remember this snapshot's readings for the next throughput calculation.
-            previous_network = snapshot["network"]
-            previous_time = snapshot["monotonic_time"]
+            previous_snapshot = snapshot
 
             time.sleep(COLLECTION_INTERVAL)
     except KeyboardInterrupt:

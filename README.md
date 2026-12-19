@@ -41,6 +41,7 @@ montra/
 ├── agent/
 │   ├── system_info.py        # Collects snapshots and runs the monitoring loop
 │   ├── api_client.py         # Sends snapshots to the backend (HTTP POST)
+│   ├── linux_metrics.py      # Investigation metrics; rate helpers; per-metric fault isolation
 │   └── test_*.py             # unittest tests
 ├── backend/
 │   ├── app/
