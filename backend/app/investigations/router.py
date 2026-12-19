@@ -46,7 +46,10 @@ def create_investigation(
             status.HTTP_404_NOT_FOUND, detail=f"No metric snapshots found for host {request.hostname!r}."
         )
     except SQLAlchemyError:
-        # Nothing is stored: the investigation and its findings share one transaction.
+        # The investigation and its findings share one transaction, so an error before the
+        # commit is rolled back and stores nothing. If the error came from the commit itself
+        # (e.g. the connection dropped during COMMIT), PostgreSQL may already have applied
+        # it, so a 500 here does not guarantee that nothing was stored.
         db.rollback()
         logger.exception("Could not create investigation for host %r", request.hostname)
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Could not create the investigation.")

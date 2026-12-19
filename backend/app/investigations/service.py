@@ -73,7 +73,17 @@ def create_investigation(db: Session, request: InvestigationRequest, now: dateti
     """Investigate one host's stored history and store the result.
 
     The investigation and all of its findings are written in a single transaction: one
-    commit at the end. If anything fails, the caller rolls back and nothing is stored.
+    commit at the end, so they are stored together or not at all.
+
+    - HostNotFoundError is raised before anything is added, so nothing is written.
+    - A failure before the commit is rolled back by the caller, so nothing is stored.
+    - A failure during the commit leaves the outcome uncertain: the database may have
+      applied the commit even though the client saw an error.
+    - A failure after this returns (e.g. while sending the response) happens after the
+      commit, so the investigation is stored although the client sees an error.
+
+    Clients must therefore treat a 5xx answer as "may have been created", not as a failure
+    that stored nothing.
     """
     window_end = request.window_end or now
     window_start = window_end - timedelta(minutes=request.window_minutes)
