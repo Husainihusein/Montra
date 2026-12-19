@@ -21,6 +21,7 @@ from app.investigations.rules.common import (
     sufficiency_check,
     unknown_result,
     value_check,
+    window_ref,
 )
 from app.investigations.schemas import Check, EvidenceRef, Observation, RuleResult
 from app.thresholds import THRESHOLDS, status_for
@@ -109,7 +110,9 @@ def inodes(evidence: EvidenceBundle) -> RuleResult:
             "This filesystem does not report inode counts (common for btrfs and many network or FUSE filesystems)."
             if new_agent and usage.available == 0 else sufficiency.reason
         )
-        return unknown_result("Inode usage unknown", reason, [sufficient], evidence_refs=refs(_device_ref(evidence)))
+        return unknown_result(
+            "Inode usage unknown", reason, [sufficient], evidence_refs=refs(window_ref(evidence), _device_ref(evidence))
+        )
 
     limits = evidence.limits.inodes_percent
     latest = usage.latest.value
