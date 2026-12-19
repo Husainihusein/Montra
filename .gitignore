@@ -1,6 +1,8 @@
 # Environment variables and secrets
 .env
 .env.*
+# The template has no secrets and must stay tracked.
+!.env.example
 
 # Python virtual environments
 .venv/
