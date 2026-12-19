@@ -3,12 +3,33 @@
 This document records the architectural decisions made so far. Anything
 marked **Planned** has not been implemented.
 
+## Overview
+
+```text
+┌──────────────────────┐
+│ Monitoring agent     │  Python + psutil, one per Linux machine
+└──────────┬───────────┘
+           │ HTTP POST /api/v1/metrics (JSON, every ~6 s)
+┌──────────▼───────────┐        HTTP GET /api/v1/metrics/latest|history
+│ Backend API          │◄──────────────────────────────────┐
+│ FastAPI + SQLAlchemy │                                    │
+└──────────┬───────────┘                         ┌──────────┴───────────┐
+           │ SQL (psycopg 3)                     │ Frontend dashboard   │
+┌──────────▼───────────┐                         │ React + Vite         │
+│ PostgreSQL 18        │                         └──────────────────────┘
+│ (Docker Compose)     │
+└──────────────────────┘
+```
+
+The backend is the central component: the agent and the frontend talk only to
+it, and only it talks to the database.
+
 ## Modular monolith
 
 Montra's backend is a single deployable application: one codebase, one
-process, one database. Inside it, code will be organized into modules by
-feature area (for example servers, metrics, alerts). Each module owns its own
-logic, and the boundaries between modules are kept clear.
+process, one database. Inside it, code is organized into modules by feature
+area. Each module owns its own logic, and the boundaries between modules are
+kept clear.
 
 Why this approach:
 
@@ -18,77 +39,85 @@ Why this approach:
 - A well-separated module could be extracted into its own service later, if
   that is ever needed.
 
-**Current state:** the backend is a single `app/main.py` file. Feature modules
-will be introduced when there is a feature that needs one.
+**Current state:** `app/metrics.py` is the first feature module (its Pydantic
+models, conversion functions and endpoints, on one `APIRouter`). `app/main.py`
+creates the application and includes the router. Database setup lives in
+`app/database.py` and the SQLAlchemy tables in `app/models.py`.
 
-## Three-tier architecture
+## Monitoring agent: Implemented
 
-Montra is split into three tiers, each with one responsibility:
+- Runs on each monitored Linux machine (`agent/system_info.py`).
+- Collects CPU, memory, disk (`/`) and network counters with `psutil`, and
+  calculates network throughput from consecutive readings using
+  `time.monotonic()`.
+- Every ~6 seconds (1 s CPU measurement + 5 s interval) it prints a report and
+  POSTs the snapshot as JSON (`agent/api_client.py`, standard-library `urllib`).
+- Timestamps are UTC, ISO 8601 with offset (`2026-12-18T03:43:42+00:00`).
+- Failed sends are reported and skipped; the agent keeps running. There are no
+  retries or buffering yet.
+- Not yet decided: authentication.
 
-```text
-┌──────────────────────┐
-│ Presentation tier    │  React + TypeScript + Vite       (Planned)
-│ Web dashboard        │
-└──────────┬───────────┘
-           │ HTTP / JSON
-┌──────────▼───────────┐
-│ Application tier     │  FastAPI + Uvicorn               (Implemented: minimal)
-│ Backend API          │
-└──────────┬───────────┘
-           │ SQL
-┌──────────▼───────────┐
-│ Data tier            │  PostgreSQL 18 (Docker Compose)  (Running, not yet connected)
-│ Database             │
-└──────────────────────┘
-```
-
-### Frontend (presentation tier): Planned
-
-- Displays servers, metrics and alerts to the user.
-- Communicates only with the backend API. It never accesses the database
-  directly.
-- Contains no business rules.
-
-### Backend (application tier): Implemented (minimal)
+## Backend (application tier): Implemented
 
 - Exposes an HTTP API that returns JSON.
-- Contains the business logic (for example, deciding when a server is
-  unhealthy or an alert should fire).
-- Is the only component that reads from and writes to the database.
+- Validates input with Pydantic. Timestamps without a timezone are treated as UTC.
+- `POST /api/v1/metrics` flattens the nested snapshot into one
+  `metric_snapshots` row and commits it; database errors roll back and return
+  a generic `500` (details only in the server log).
+- `GET /api/v1/metrics/latest` and `/history` share one query (newest first,
+  `timestamp DESC, id DESC`, optional `hostname` filter); history is returned
+  oldest first for charts.
+- Sessions come from the `get_db()` dependency: one session per request,
+  always closed. The engine is created on first use, so the app imports
+  without `DATABASE_URL` (tests need no database).
+- The database URL comes only from the `DATABASE_URL` environment variable.
 
-### Database (data tier): Running, not yet connected
+## Database (data tier): Implemented
 
-- Stores data persistently in the `montra_pgdata` Docker volume.
-- Will store data such as registered servers and historical metrics.
-- Is reachable only through the backend.
+- PostgreSQL 18 in Docker Compose, data in the `montra_pgdata` volume,
+  listening on `localhost:5433`.
+- Schema managed by Alembic (`backend/alembic/`):
+  - `0001` creates `servers` (not yet used by the API).
+  - `0002` creates `metric_snapshots`: one row per snapshot, `timestamp` is
+    `TIMESTAMP WITH TIME ZONE`, byte counters are `BIGINT`.
+- The `servers` table existed before Alembic was introduced. Such a database
+  is marked with `alembic stamp 0001` (no schema change) and then upgraded
+  normally; a fresh database runs both migrations.
+- **Planned:** an index on `(hostname, timestamp)` (history queries currently
+  scan the table), and linking snapshots to `servers`.
 
-## Monitoring agent: Planned
+## Frontend (presentation tier): Implemented
 
-A monitoring agent will run on each monitored Linux machine. It will collect
-system metrics (CPU, RAM, disk, network) and send them to the backend API.
-
-Not yet decided: the agent's implementation language, how it authenticates,
-how often it reports, and the exact data format.
+- React + TypeScript + Vite in `frontend/`; a single dashboard page.
+- Layers: `api/` (typed fetch client) → `hooks/` (TanStack Query polling:
+  off / 5 / 10 / 30 s) → `components/` (display only). Components never call
+  `fetch` directly.
+- UI: Tailwind CSS v4 and shadcn/ui (Radix primitives), Lucide icons, Inter
+  (bundled locally). Charts use Recharts through one reusable
+  `TimeSeriesChart`; panels share one `Panel` frame.
+- **Theme:** semantic CSS variables in `src/index.css` (`:root` = light,
+  `.dark` = dark), exposed to Tailwind with `@theme inline`. A
+  `ThemeProvider` stores light / dark / system in `localStorage` and toggles
+  `.dark` on `<html>`; an inline script in `index.html` applies it before the
+  first paint. Series colours come from a validated colourblind-safe palette,
+  stepped separately for light and dark; status colours (ok / warning /
+  critical) are reserved for state and always paired with an icon and label.
+- The dashboard shows the most recently reporting host; history requests are
+  filtered by that hostname so charts never mix machines. Gaps in reporting
+  break the chart lines instead of bridging them.
+- In development, Vite proxies `/api` to the backend, so no CORS is needed.
+  **Planned:** a production setup (same-origin hosting or backend CORS) and a
+  hosts endpoint for multi-host selection.
 
 ## Communication between components
 
 | From | To | Protocol | Status |
 |------|----|----------|--------|
-| Frontend | Backend | HTTP, JSON | Planned |
-| Monitoring agent | Backend | HTTP, JSON | Planned |
-| Backend | Database | PostgreSQL protocol (SQL) | Planned |
+| Monitoring agent | Backend | HTTP, JSON (`POST /api/v1/metrics`) | Implemented |
+| Frontend | Backend | HTTP, JSON (`GET /api/v1/metrics/...`) | Implemented |
+| Backend | Database | PostgreSQL protocol (SQLAlchemy, psycopg 3) | Implemented |
 
-The backend is the central component: every other component talks to it, and
-only it talks to the database.
+## Not yet in scope
 
-## Current development scope
-
-**Milestone: Backend Foundation**
-
-- Minimal FastAPI application with `GET /` and `GET /health`.
-- Automated endpoint tests using pytest and FastAPI's `TestClient`.
-- PostgreSQL defined in Docker Compose but not used by the backend.
-
-Out of scope for this milestone: database access, data models, migrations,
-authentication, the monitoring agent, the frontend, and containerizing the
-backend.
+Authentication, alerts and notifications, server registration, data
+retention, and containerizing the backend and frontend.
