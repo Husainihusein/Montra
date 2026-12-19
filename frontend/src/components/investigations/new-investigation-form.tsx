@@ -3,7 +3,7 @@ import { useId, useState, type FormEvent, type ReactNode } from "react"
 import { useNavigate } from "react-router"
 
 import { ApiError } from "@/api/client"
-import { creationMayHaveSucceeded } from "@/api/investigations"
+import { creationDefinitelyFailed, isUnreachable } from "@/api/investigations"
 import type { InvestigationRequest, InvestigationScope } from "@/api/types"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -188,20 +188,14 @@ interface ServerErrorView {
   alert?: { tone: "uncertain" | "error"; title: string; body: string }
 }
 
-/** What to show for a failed create: messages on fields where the backend named one. */
+/**
+ * What to show for a failed create. Only a 404 or 422 guarantees nothing was stored (see
+ * creationDefinitelyFailed); every other failure is reported as "may have been created".
+ */
 function describeServerError(error: Error | null): ServerErrorView {
   if (!error) return { fields: {} }
-  if (creationMayHaveSucceeded(error)) {
-    return {
-      fields: {},
-      alert: {
-        tone: "uncertain",
-        title: "The investigation may have been created.",
-        body:
-          "The connection to the backend failed before its answer arrived, so Montra can't tell " +
-          "whether it was stored. Check the history before running it again.",
-      },
-    }
+  if (!creationDefinitelyFailed(error)) {
+    return { fields: {}, alert: { tone: "uncertain", title: "The investigation may have been created.", body: uncertainReason(error) } }
   }
   if (error instanceof ApiError && error.status === 404) {
     return { fields: { host: error.message } }
@@ -222,14 +216,20 @@ function describeServerError(error: Error | null): ServerErrorView {
         : undefined,
     }
   }
-  return {
-    fields: {},
-    alert: {
-      tone: "error",
-      title: "Montra couldn't create the investigation.",
-      body: `${error.message}${/[.!?]$/.test(error.message) ? "" : "."} Nothing was stored.`,
-    },
+  return { fields: {} }
+}
+
+const CHECK_HISTORY = "Check the history before running it again."
+
+/** Why the outcome is unknown, in words that never claim nothing was stored. */
+function uncertainReason(error: Error): string {
+  if (isUnreachable(error)) {
+    return `The connection to the backend failed before its answer arrived, so Montra can't tell whether it was stored. ${CHECK_HISTORY}`
   }
+  if (error instanceof ApiError) {
+    return `The backend reported an error ("${error.message.replace(/[.!?]+$/, "")}") that may have happened after the investigation was saved. ${CHECK_HISTORY}`
+  }
+  return `Montra couldn't read the backend's answer, so it can't tell whether the investigation was stored. ${CHECK_HISTORY}`
 }
 
 function FormAlert({ tone, title, body }: NonNullable<ServerErrorView["alert"]>) {

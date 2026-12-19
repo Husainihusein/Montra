@@ -193,16 +193,66 @@ describe("New investigation form", () => {
     )
   })
 
-  it("reports a backend failure as nothing stored", async () => {
-    mockApi({ create: () => jsonResponse({ detail: "Could not create the investigation." }, 500) })
+  it.each<[string, () => Response | Promise<Response>, RegExp]>([
+    // The backend's own 500: a failed COMMIT may still have been applied by PostgreSQL.
+    [
+      "the backend's 500",
+      () => jsonResponse({ detail: "Could not create the investigation." }, 500),
+      /The backend reported an error \("Could not create the investigation"\) that may have happened after the investigation was saved\./,
+    ],
+    // A plain 500 (e.g. building the response after the commit).
+    [
+      "a plain 500",
+      () => new Response("Internal Server Error", { status: 500, statusText: "Internal Server Error" }),
+      /The backend reported an error \("Internal Server Error"\)/,
+    ],
+    ["an unexpected status", () => jsonResponse({ detail: "Conflict" }, 409), /The backend reported an error \("Conflict"\)/],
+    // The investigation was stored, but its answer could not be read.
+    [
+      "a success response that cannot be read",
+      () => new Response("not json", { status: 201 }),
+      /couldn't read the backend's answer, so it can't tell whether the investigation was stored\./,
+    ],
+  ])("after %s, says it may have been created and never that nothing was stored", async (_, answer, reason) => {
+    const api = mockApi({ create: answer })
+    renderPage()
+    await waitFor(() => expect(hostField()).toHaveValue("montra-dev"))
+    await waitFor(() => expect(api.listCalls()).toHaveLength(1))
+
+    await submit()
+
+    const alert = await screen.findByRole("alert")
+    expect(alert).toHaveTextContent("The investigation may have been created.")
+    expect(alert).toHaveTextContent(reason)
+    expect(alert).toHaveTextContent("Check the history before running it again.")
+    expect(alert).not.toHaveTextContent(/nothing was stored/i)
+    // Not retried, and the history is refreshed so a stored result shows up.
+    expect(api.posts()).toHaveLength(1)
+    await waitFor(() => expect(api.listCalls()).toHaveLength(2))
+    expect(screen.queryByText(/Result page/)).not.toBeInTheDocument()
+  })
+
+  it("says nothing was stored only for answers that guarantee it (422)", async () => {
+    mockApi({ create: () => jsonResponse({ detail: "window_end cannot be in the future." }, 422) })
     renderPage()
     await waitFor(() => expect(hostField()).toHaveValue("montra-dev"))
 
     await submit()
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Montra couldn't create the investigation. Could not create the investigation. Nothing was stored.",
-    )
+    const alert = await screen.findByRole("alert")
+    expect(alert).toHaveTextContent("Nothing was stored.")
+    expect(alert).not.toHaveTextContent("may have been created")
+  })
+
+  it("does not suggest a stored result for an unknown host (404)", async () => {
+    mockApi({ create: () => jsonResponse({ detail: "No metric snapshots found for host 'typo'." }, 404) })
+    renderPage()
+    await waitFor(() => expect(hostField()).toHaveValue("montra-dev"))
+
+    await submit()
+
+    await waitFor(() => expect(hostField()).toHaveAttribute("aria-invalid", "true"))
+    expect(screen.queryByText(/may have been created/)).not.toBeInTheDocument()
   })
 
   it.each([
@@ -242,7 +292,7 @@ describe("New investigation form", () => {
   })
 
   it("clears a previous error when the form is edited", async () => {
-    mockApi({ create: () => jsonResponse({ detail: "Could not create the investigation." }, 500) })
+    mockApi({ create: () => jsonResponse({ detail: "window_end cannot be in the future." }, 422) })
     renderPage()
     await waitFor(() => expect(hostField()).toHaveValue("montra-dev"))
     await submit()

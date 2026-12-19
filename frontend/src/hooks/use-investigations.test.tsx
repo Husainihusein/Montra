@@ -3,7 +3,6 @@ import { act, renderHook, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react"
 import { describe, expect, it, vi } from "vitest"
 
-import { NetworkError } from "@/api/client"
 import { creationMayHaveSucceeded } from "@/api/investigations"
 import {
   investigationKeys,
@@ -87,7 +86,7 @@ describe("useCreateInvestigation", () => {
 
   it.each([
     ["a lost connection", () => Promise.reject(new TypeError("Failed to fetch")), true],
-    ["a server error", () => jsonResponse({ detail: "Could not create the investigation." }, 500), false],
+    ["a server error (may have been after the commit)", () => jsonResponse({ detail: "Could not create the investigation." }, 500), true],
     ["a validation error", () => jsonResponse({ detail: [{ loc: ["body", "window_minutes"], msg: "too small" }] }, 422), false],
   ] as const)("sends the POST only once after %s, even with the app's retrying client", async (_, answer, uncertain) => {
     const fetchMock = mockFetch((_url, init) => (init?.method === "POST" ? answer() : jsonResponse([])))
@@ -101,7 +100,6 @@ describe("useCreateInvestigation", () => {
     await waitFor(() => expect(result.current.isError).toBe(true))
     expect(posts(fetchMock)).toBe(1)
     expect(creationMayHaveSucceeded(result.current.error)).toBe(uncertain)
-    if (uncertain) expect(result.current.error).toBeInstanceOf(NetworkError)
   })
 
   it("refreshes the history after a lost connection, since the investigation may exist", async () => {

@@ -31,8 +31,9 @@ export function useInvestigation(id: number | undefined) {
 }
 
 /**
- * Run an investigation. Never retried: each POST stores a new investigation, and after a
- * NetworkError the request may have reached the server anyway (see creationMayHaveSucceeded).
+ * Run an investigation. Never retried: each POST stores a new investigation, and most failures
+ * leave the outcome unknown (only a 404 or 422 guarantees nothing was stored; see
+ * creationDefinitelyFailed and creationMayHaveSucceeded).
  */
 export function useCreateInvestigation() {
   const queryClient = useQueryClient()
@@ -43,7 +44,7 @@ export function useCreateInvestigation() {
       queryClient.setQueryData(investigationKeys.detail(investigation.id), investigation)
       void queryClient.invalidateQueries({ queryKey: investigationKeys.lists() })
     },
-    // The request may have created one even when the response was lost: refresh the history.
+    // The request may have created one even though it failed: refresh the history.
     onError: () => void queryClient.invalidateQueries({ queryKey: investigationKeys.lists() }),
   })
 }

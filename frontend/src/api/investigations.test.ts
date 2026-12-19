@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest"
 import { ApiError, NetworkError } from "@/api/client"
 import {
   createInvestigation,
+  creationDefinitelyFailed,
   creationMayHaveSucceeded,
   getInvestigation,
   isUnreachable,
@@ -53,12 +54,31 @@ describe("investigations API", () => {
     expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/investigations/2")
   })
 
-  it("treats a lost connection or a gateway error as a possibly created investigation", () => {
-    expect(creationMayHaveSucceeded(new NetworkError())).toBe(true)
+  it("treats only 404 and 422 as definitely not created", () => {
+    // Both are decided before the backend writes anything.
+    for (const status of [404, 422]) {
+      expect(creationDefinitelyFailed(new ApiError(status, "rejected"))).toBe(true)
+      expect(creationMayHaveSucceeded(new ApiError(status, "rejected"))).toBe(false)
+    }
+  })
+
+  it.each<[string, unknown]>([
+    ["a lost connection", new NetworkError()],
     // Vite's proxy answers 502 when it loses the backend, which may be mid-request.
-    for (const status of [502, 503, 504]) expect(creationMayHaveSucceeded(new ApiError(status, "gateway"))).toBe(true)
-    // The backend's own answers: it stored nothing.
-    for (const status of [404, 422, 500]) expect(creationMayHaveSucceeded(new ApiError(status, "no"))).toBe(false)
+    ["502 from a proxy", new ApiError(502, "Bad Gateway")],
+    ["503", new ApiError(503, "Service Unavailable")],
+    ["504", new ApiError(504, "Gateway Timeout")],
+    // A failed COMMIT may still have been applied; a plain 500 can come after the commit.
+    ["the backend's 500", new ApiError(500, "Could not create the investigation.")],
+    ["a plain 500", new ApiError(500, "Internal Server Error")],
+    ["an unexpected status", new ApiError(409, "Conflict")],
+    ["a 400", new ApiError(400, "Bad Request")],
+    // A 201 whose body could not be parsed: it was stored.
+    ["an unreadable success response", new SyntaxError("Unexpected end of JSON input")],
+    ["any other error", new Error("Something else")],
+  ])("treats %s as possibly created", (_, error) => {
+    expect(creationMayHaveSucceeded(error)).toBe(true)
+    expect(creationDefinitelyFailed(error)).toBe(false)
   })
 
   it("treats a lost connection or a gateway error as an unreachable backend", () => {
