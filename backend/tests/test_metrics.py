@@ -20,7 +20,8 @@ METRICS_URL = "/api/v1/metrics"
 # so no PostgreSQL server is needed and no real data is touched.
 pytestmark = pytest.mark.usefixtures("db_session")
 
-# A snapshot shaped like the one the agent's collect_snapshot() produces.
+# A snapshot from an agent before Phase 1: none of the optional investigation metrics.
+# It must keep being accepted, so older agents continue to work.
 VALID_SNAPSHOT = {
     "timestamp": "2026-12-17 14:03:28",
     "system": {"hostname": "montra-dev", "os": "Linux 6.8.0-45-generic"},
@@ -40,6 +41,82 @@ VALID_SNAPSHOT = {
 def make_snapshot() -> dict:
     """Return a fresh copy so a test can change it without affecting other tests."""
     return copy.deepcopy(VALID_SNAPSHOT)
+
+
+# The optional metrics a current agent adds to each section.
+NEW_FIELDS = {
+    "cpu": {
+        "load_1": 1.25,
+        "load_5": 0.9,
+        "load_15": 0.5,
+        "user_percent": 5.1,
+        "system_percent": 2.0,
+        "iowait_percent": 0.3,
+        "steal_percent": 0.0,
+    },
+    "memory": {
+        "swap_total_gb": 2.0,
+        "swap_used_gb": 0.25,
+        "swap_usage_percent": 12.5,
+        "swap_in_mb_s": 0.0,
+        "swap_out_mb_s": 0.004,
+    },
+    "disk": {
+        "device": "sdd",
+        "read_mb_s": 1.5,
+        "write_mb_s": 0.25,
+        "read_iops": 12.0,
+        "write_iops": 3.5,
+        "inodes_total": 67108864,
+        "inodes_used": 120875,
+        "inodes_usage_percent": 0.18,
+    },
+    "network": {
+        "interfaces": [
+            {"name": "eth0", "errors_in": 0, "errors_out": 0, "drops_in": 3, "drops_out": 0},
+        ],
+    },
+}
+
+# The same metrics as stored columns (agent field -> database column).
+NEW_COLUMNS = {
+    "load_1": 1.25,
+    "load_5": 0.9,
+    "load_15": 0.5,
+    "cpu_user_percent": 5.1,
+    "cpu_system_percent": 2.0,
+    "cpu_iowait_percent": 0.3,
+    "cpu_steal_percent": 0.0,
+    "swap_total_gb": 2.0,
+    "swap_used_gb": 0.25,
+    "swap_usage_percent": 12.5,
+    "swap_in_mb_s": 0.0,
+    "swap_out_mb_s": 0.004,
+    "disk_device": "sdd",
+    "disk_read_mb_s": 1.5,
+    "disk_write_mb_s": 0.25,
+    "disk_read_iops": 12.0,
+    "disk_write_iops": 3.5,
+    "disk_inodes_total": 67108864,
+    "disk_inodes_used": 120875,
+    "disk_inodes_usage_percent": 0.18,
+    "network_interfaces": [
+        {"name": "eth0", "errors_in": 0, "errors_out": 0, "drops_in": 3, "drops_out": 0},
+    ],
+}
+
+# What an old row (all new columns NULL) returns for the new fields in each section.
+NULL_NEW_FIELDS = {
+    section: {field: None for field in fields} for section, fields in NEW_FIELDS.items()
+}
+
+
+def make_full_snapshot() -> dict:
+    """A snapshot from a current agent, with every optional metric present."""
+    snapshot = make_snapshot()
+    for section, fields in copy.deepcopy(NEW_FIELDS).items():
+        snapshot[section].update(fields)
+    return snapshot
 
 
 def test_valid_snapshot_is_accepted() -> None:
@@ -133,7 +210,7 @@ def test_valid_snapshot_is_saved_and_committed(db_session: MagicMock) -> None:
 
 
 def test_all_nested_fields_are_mapped_to_columns(db_session: MagicMock) -> None:
-    client.post(METRICS_URL, json=make_snapshot())
+    client.post(METRICS_URL, json=make_full_snapshot())
     record = saved_record(db_session)
 
     expected = {
@@ -157,6 +234,7 @@ def test_all_nested_fields_are_mapped_to_columns(db_session: MagicMock) -> None:
         "elapsed_seconds": 6.004,
         "upload_mb_s": 0.0123,
         "download_mb_s": 1.874,
+        **NEW_COLUMNS,
     }
 
     # Guards against a column being added to the model but forgotten in the mapping.
@@ -307,17 +385,42 @@ def test_latest_returns_nested_snapshot(db_session: MagicMock) -> None:
         "id": 9,
         "timestamp": "2026-12-18T03:43:00Z",
         "system": {"hostname": "montra-dev", "os": "Linux 6.8.0-45-generic"},
-        "cpu": {"usage_percent": 7.5, "logical_cores": 8, "physical_cores": 4},
-        "memory": {"total_gb": 15.5, "used_gb": 3.21, "available_gb": 11.87, "usage_percent": 23.4},
-        "disk": {"path": "/", "total_gb": 1006.85, "used_gb": 12.4, "free_gb": 943.2, "usage_percent": 1.3},
+        # A row stored before Phase 1 (or by an older agent): new metrics come back as null.
+        "cpu": {"usage_percent": 7.5, "logical_cores": 8, "physical_cores": 4, **NULL_NEW_FIELDS["cpu"]},
+        "memory": {
+            "total_gb": 15.5,
+            "used_gb": 3.21,
+            "available_gb": 11.87,
+            "usage_percent": 23.4,
+            **NULL_NEW_FIELDS["memory"],
+        },
+        "disk": {
+            "path": "/",
+            "total_gb": 1006.85,
+            "used_gb": 12.4,
+            "free_gb": 943.2,
+            "usage_percent": 1.3,
+            **NULL_NEW_FIELDS["disk"],
+        },
         "network": {
             "bytes_sent": 48213004,
             "bytes_received": 913552210,
             "elapsed_seconds": 6.004,
             "upload_mb_s": 0.0123,
             "download_mb_s": 1.874,
+            **NULL_NEW_FIELDS["network"],
         },
     }
+
+
+def test_latest_returns_new_metrics_from_a_full_row(db_session: MagicMock) -> None:
+    db_session.scalars.return_value.first.return_value = make_record(9, 43, **NEW_COLUMNS)
+
+    body = client.get(LATEST_URL).json()
+
+    for section, fields in NEW_FIELDS.items():
+        for field, value in fields.items():
+            assert body[section][field] == value, f"{section}.{field}"
 
 
 def test_latest_returns_null_fields_as_null(db_session: MagicMock) -> None:
@@ -536,3 +639,125 @@ def test_window_query_rejects_naive_datetimes(start: datetime, end: datetime) ->
 def test_window_query_rejects_empty_or_reversed_window(end: datetime) -> None:
     with pytest.raises(ValueError, match="before end"):
         snapshots_in_window_query("web-01", WINDOW_START, end)
+
+
+# --- Optional investigation metrics (Phase 1) -------------------------------
+
+
+def test_old_agent_snapshot_stores_null_for_every_new_metric(db_session: MagicMock) -> None:
+    response = client.post(METRICS_URL, json=make_snapshot())
+
+    assert response.status_code == 202
+    record = saved_record(db_session)
+    for column in NEW_COLUMNS:
+        assert getattr(record, column) is None, column
+
+
+def test_explicit_null_metrics_stay_null_not_zero(db_session: MagicMock) -> None:
+    snapshot = make_full_snapshot()
+    snapshot["cpu"]["steal_percent"] = None
+    snapshot["memory"]["swap_in_mb_s"] = None
+    snapshot["disk"]["inodes_total"] = None
+    snapshot["network"]["interfaces"][0]["drops_in"] = None
+
+    assert client.post(METRICS_URL, json=snapshot).status_code == 202
+
+    record = saved_record(db_session)
+    assert record.cpu_steal_percent is None
+    assert record.swap_in_mb_s is None
+    assert record.disk_inodes_total is None
+    assert record.network_interfaces[0]["drops_in"] is None
+
+
+def test_empty_interface_list_is_kept_distinct_from_null(db_session: MagicMock) -> None:
+    snapshot = make_full_snapshot()
+    snapshot["network"]["interfaces"] = []
+
+    client.post(METRICS_URL, json=snapshot)
+
+    assert saved_record(db_session).network_interfaces == []
+
+
+@pytest.mark.parametrize(
+    ("section", "field", "value"),
+    [
+        ("cpu", "user_percent", 0),
+        ("cpu", "user_percent", 100),
+        ("cpu", "load_1", 0),
+        ("cpu", "load_1", 37.5),  # load can exceed the core count
+        ("memory", "swap_usage_percent", 100),
+        ("disk", "inodes_total", 0),
+        ("disk", "inodes_usage_percent", 0),
+    ],
+)
+def test_new_metric_boundaries_are_accepted(section: str, field: str, value: float) -> None:
+    snapshot = make_full_snapshot()
+    snapshot[section][field] = value
+
+    assert client.post(METRICS_URL, json=snapshot).status_code == 202
+
+
+@pytest.mark.parametrize(
+    ("section", "field", "value"),
+    [
+        # Percentages: 0-100.
+        ("cpu", "user_percent", -0.1),
+        ("cpu", "system_percent", 100.1),
+        ("cpu", "iowait_percent", 150),
+        ("cpu", "steal_percent", -1),
+        ("memory", "swap_usage_percent", 100.5),
+        ("disk", "inodes_usage_percent", -5),
+        # Load, sizes, throughput and IOPS: non-negative.
+        ("cpu", "load_1", -0.01),
+        ("cpu", "load_15", -1),
+        ("memory", "swap_total_gb", -1),
+        ("memory", "swap_in_mb_s", -0.5),
+        ("disk", "read_mb_s", -1),
+        ("disk", "write_iops", -3),
+        # Inode counts: non-negative integers.
+        ("disk", "inodes_total", -1),
+        ("disk", "inodes_used", 1.5),
+        ("disk", "inodes_used", "many"),
+        # Device name: not empty.
+        ("disk", "device", ""),
+    ],
+)
+def test_out_of_range_new_metrics_are_rejected(
+    db_session: MagicMock, section: str, field: str, value: object
+) -> None:
+    snapshot = make_full_snapshot()
+    snapshot[section][field] = value
+
+    response = client.post(METRICS_URL, json=snapshot)
+
+    assert response.status_code == 422
+    db_session.add.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "interface",
+    [
+        {"name": "eth0", "errors_in": -1},
+        {"name": "eth0", "drops_out": 2.5},
+        {"name": ""},
+        {"errors_in": 0},
+    ],
+)
+def test_invalid_interface_entries_are_rejected(interface: dict) -> None:
+    snapshot = make_full_snapshot()
+    snapshot["network"]["interfaces"] = [interface]
+
+    assert client.post(METRICS_URL, json=snapshot).status_code == 422
+
+
+def test_too_many_interfaces_are_rejected() -> None:
+    snapshot = make_full_snapshot()
+    snapshot["network"]["interfaces"] = [{"name": f"eth{i}"} for i in range(33)]
+
+    assert client.post(METRICS_URL, json=snapshot).status_code == 422
+
+
+def test_network_interfaces_column_stores_none_as_sql_null() -> None:
+    # Without none_as_null, SQLAlchemy would write the JSON value null instead of SQL NULL.
+    column_type = MetricSnapshotRecord.__table__.columns["network_interfaces"].type
+    assert column_type.none_as_null is True

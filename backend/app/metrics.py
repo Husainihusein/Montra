@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import Select, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -20,6 +20,12 @@ HISTORY_MAX_LIMIT = 1000
 
 router = APIRouter(prefix="/api/v1/metrics", tags=["metrics"])
 
+# Validation for the optional metrics added for investigations. None always means "not
+# available" (older agent, unsupported platform, first sample): it is never turned into 0.
+Percent = Annotated[float, Field(ge=0, le=100)]
+NonNegativeFloat = Annotated[float, Field(ge=0)]
+NonNegativeInt = Annotated[int, Field(ge=0)]
+
 
 class SystemInfo(BaseModel):
     hostname: str
@@ -31,6 +37,15 @@ class CpuInfo(BaseModel):
     logical_cores: int
     # Some systems (e.g. certain VMs) cannot report physical cores.
     physical_cores: int | None
+    # Load average: runnable + uninterruptible (usually I/O-waiting) tasks, over 1/5/15 minutes.
+    load_1: NonNegativeFloat | None = None
+    load_5: NonNegativeFloat | None = None
+    load_15: NonNegativeFloat | None = None
+    # Share of CPU time over the sample, by kind. steal is time a hypervisor gave to other guests.
+    user_percent: Percent | None = None
+    system_percent: Percent | None = None
+    iowait_percent: Percent | None = None
+    steal_percent: Percent | None = None
 
 
 class MemoryInfo(BaseModel):
@@ -38,6 +53,13 @@ class MemoryInfo(BaseModel):
     used_gb: float
     available_gb: float
     usage_percent: float
+    # swap_total_gb == 0 means no swap is configured.
+    swap_total_gb: NonNegativeFloat | None = None
+    swap_used_gb: NonNegativeFloat | None = None
+    swap_usage_percent: Percent | None = None
+    # Pages moved between RAM and swap during the sample (MB/s, 1 MB = 1,000,000 bytes).
+    swap_in_mb_s: NonNegativeFloat | None = None
+    swap_out_mb_s: NonNegativeFloat | None = None
 
 
 class DiskInfo(BaseModel):
@@ -46,6 +68,30 @@ class DiskInfo(BaseModel):
     used_gb: float
     free_gb: float
     usage_percent: float
+    # Kernel name of the block device holding `path` (e.g. "sda1", "nvme0n1p2", "dm-0").
+    device: str | None = Field(default=None, min_length=1, max_length=255)
+    read_mb_s: NonNegativeFloat | None = None
+    write_mb_s: NonNegativeFloat | None = None
+    read_iops: NonNegativeFloat | None = None
+    write_iops: NonNegativeFloat | None = None
+    # None when the filesystem does not report inodes (e.g. btrfs).
+    inodes_total: NonNegativeInt | None = None
+    inodes_used: NonNegativeInt | None = None
+    inodes_usage_percent: Percent | None = None
+
+
+class NetworkInterfaceInfo(BaseModel):
+    """Errors and dropped packets on one network interface during the sample."""
+
+    name: str = Field(min_length=1, max_length=64)
+    # Null on the agent's first snapshot or after a counter reset.
+    errors_in: NonNegativeInt | None = None
+    errors_out: NonNegativeInt | None = None
+    drops_in: NonNegativeInt | None = None
+    drops_out: NonNegativeInt | None = None
+
+
+MAX_INTERFACES = 32
 
 
 class NetworkInfo(BaseModel):
@@ -55,6 +101,8 @@ class NetworkInfo(BaseModel):
     elapsed_seconds: float | None
     upload_mb_s: float | None
     download_mb_s: float | None
+    # Null when the agent does not report interfaces; [] when it found none worth reporting.
+    interfaces: list[NetworkInterfaceInfo] | None = Field(default=None, max_length=MAX_INTERFACES)
 
 
 class MetricSnapshot(BaseModel):
@@ -92,20 +140,45 @@ def snapshot_to_record(snapshot: MetricSnapshot) -> MetricSnapshotRecord:
         cpu_usage_percent=snapshot.cpu.usage_percent,
         logical_cores=snapshot.cpu.logical_cores,
         physical_cores=snapshot.cpu.physical_cores,
+        load_1=snapshot.cpu.load_1,
+        load_5=snapshot.cpu.load_5,
+        load_15=snapshot.cpu.load_15,
+        cpu_user_percent=snapshot.cpu.user_percent,
+        cpu_system_percent=snapshot.cpu.system_percent,
+        cpu_iowait_percent=snapshot.cpu.iowait_percent,
+        cpu_steal_percent=snapshot.cpu.steal_percent,
         memory_total_gb=snapshot.memory.total_gb,
         memory_used_gb=snapshot.memory.used_gb,
         memory_available_gb=snapshot.memory.available_gb,
         memory_usage_percent=snapshot.memory.usage_percent,
+        swap_total_gb=snapshot.memory.swap_total_gb,
+        swap_used_gb=snapshot.memory.swap_used_gb,
+        swap_usage_percent=snapshot.memory.swap_usage_percent,
+        swap_in_mb_s=snapshot.memory.swap_in_mb_s,
+        swap_out_mb_s=snapshot.memory.swap_out_mb_s,
         disk_path=snapshot.disk.path,
         disk_total_gb=snapshot.disk.total_gb,
         disk_used_gb=snapshot.disk.used_gb,
         disk_free_gb=snapshot.disk.free_gb,
         disk_usage_percent=snapshot.disk.usage_percent,
+        disk_device=snapshot.disk.device,
+        disk_read_mb_s=snapshot.disk.read_mb_s,
+        disk_write_mb_s=snapshot.disk.write_mb_s,
+        disk_read_iops=snapshot.disk.read_iops,
+        disk_write_iops=snapshot.disk.write_iops,
+        disk_inodes_total=snapshot.disk.inodes_total,
+        disk_inodes_used=snapshot.disk.inodes_used,
+        disk_inodes_usage_percent=snapshot.disk.inodes_usage_percent,
         network_bytes_sent=snapshot.network.bytes_sent,
         network_bytes_received=snapshot.network.bytes_received,
         elapsed_seconds=snapshot.network.elapsed_seconds,
         upload_mb_s=snapshot.network.upload_mb_s,
         download_mb_s=snapshot.network.download_mb_s,
+        network_interfaces=(
+            None
+            if snapshot.network.interfaces is None
+            else [interface.model_dump() for interface in snapshot.network.interfaces]
+        ),
     )
 
 
@@ -143,12 +216,24 @@ def record_to_response(record: MetricSnapshotRecord) -> MetricSnapshotResponse:
             usage_percent=record.cpu_usage_percent,
             logical_cores=record.logical_cores,
             physical_cores=record.physical_cores,
+            load_1=record.load_1,
+            load_5=record.load_5,
+            load_15=record.load_15,
+            user_percent=record.cpu_user_percent,
+            system_percent=record.cpu_system_percent,
+            iowait_percent=record.cpu_iowait_percent,
+            steal_percent=record.cpu_steal_percent,
         ),
         memory=MemoryInfo(
             total_gb=record.memory_total_gb,
             used_gb=record.memory_used_gb,
             available_gb=record.memory_available_gb,
             usage_percent=record.memory_usage_percent,
+            swap_total_gb=record.swap_total_gb,
+            swap_used_gb=record.swap_used_gb,
+            swap_usage_percent=record.swap_usage_percent,
+            swap_in_mb_s=record.swap_in_mb_s,
+            swap_out_mb_s=record.swap_out_mb_s,
         ),
         disk=DiskInfo(
             path=record.disk_path,
@@ -156,6 +241,14 @@ def record_to_response(record: MetricSnapshotRecord) -> MetricSnapshotResponse:
             used_gb=record.disk_used_gb,
             free_gb=record.disk_free_gb,
             usage_percent=record.disk_usage_percent,
+            device=record.disk_device,
+            read_mb_s=record.disk_read_mb_s,
+            write_mb_s=record.disk_write_mb_s,
+            read_iops=record.disk_read_iops,
+            write_iops=record.disk_write_iops,
+            inodes_total=record.disk_inodes_total,
+            inodes_used=record.disk_inodes_used,
+            inodes_usage_percent=record.disk_inodes_usage_percent,
         ),
         network=NetworkInfo(
             bytes_sent=record.network_bytes_sent,
@@ -163,6 +256,7 @@ def record_to_response(record: MetricSnapshotRecord) -> MetricSnapshotResponse:
             elapsed_seconds=record.elapsed_seconds,
             upload_mb_s=record.upload_mb_s,
             download_mb_s=record.download_mb_s,
+            interfaces=record.network_interfaces,
         ),
     )
 

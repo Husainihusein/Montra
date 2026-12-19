@@ -6,6 +6,7 @@ Not to be confused with the Pydantic models in metrics.py, which describe API re
 from datetime import datetime
 
 from sqlalchemy import BigInteger, DateTime, Float, Identity, Index, Integer, String, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -50,12 +51,26 @@ class MetricSnapshotRecord(Base):
     cpu_usage_percent: Mapped[float] = mapped_column(Float)
     logical_cores: Mapped[int] = mapped_column(Integer)
     physical_cores: Mapped[int | None] = mapped_column(Integer)
+    # Added by migration 0004. Every column from here on is nullable: older agents do not
+    # send these values, and NULL means "not available", never 0.
+    load_1: Mapped[float | None] = mapped_column(Float)
+    load_5: Mapped[float | None] = mapped_column(Float)
+    load_15: Mapped[float | None] = mapped_column(Float)
+    cpu_user_percent: Mapped[float | None] = mapped_column(Float)
+    cpu_system_percent: Mapped[float | None] = mapped_column(Float)
+    cpu_iowait_percent: Mapped[float | None] = mapped_column(Float)
+    cpu_steal_percent: Mapped[float | None] = mapped_column(Float)
 
     # Memory (GB)
     memory_total_gb: Mapped[float] = mapped_column(Float)
     memory_used_gb: Mapped[float] = mapped_column(Float)
     memory_available_gb: Mapped[float] = mapped_column(Float)
     memory_usage_percent: Mapped[float] = mapped_column(Float)
+    swap_total_gb: Mapped[float | None] = mapped_column(Float)
+    swap_used_gb: Mapped[float | None] = mapped_column(Float)
+    swap_usage_percent: Mapped[float | None] = mapped_column(Float)
+    swap_in_mb_s: Mapped[float | None] = mapped_column(Float)
+    swap_out_mb_s: Mapped[float | None] = mapped_column(Float)
 
     # Disk (GB)
     disk_path: Mapped[str] = mapped_column(String(255))
@@ -63,6 +78,14 @@ class MetricSnapshotRecord(Base):
     disk_used_gb: Mapped[float] = mapped_column(Float)
     disk_free_gb: Mapped[float] = mapped_column(Float)
     disk_usage_percent: Mapped[float] = mapped_column(Float)
+    disk_device: Mapped[str | None] = mapped_column(String(255))
+    disk_read_mb_s: Mapped[float | None] = mapped_column(Float)
+    disk_write_mb_s: Mapped[float | None] = mapped_column(Float)
+    disk_read_iops: Mapped[float | None] = mapped_column(Float)
+    disk_write_iops: Mapped[float | None] = mapped_column(Float)
+    disk_inodes_total: Mapped[int | None] = mapped_column(BigInteger)
+    disk_inodes_used: Mapped[int | None] = mapped_column(BigInteger)
+    disk_inodes_usage_percent: Mapped[float | None] = mapped_column(Float)
 
     # Network: byte counters grow past 2^31 (~2 GB), so they need BigInteger.
     network_bytes_sent: Mapped[int] = mapped_column(BigInteger)
@@ -71,3 +94,6 @@ class MetricSnapshotRecord(Base):
     elapsed_seconds: Mapped[float | None] = mapped_column(Float)
     upload_mb_s: Mapped[float | None] = mapped_column(Float)
     download_mb_s: Mapped[float | None] = mapped_column(Float)
+    # Per-interface errors/drops: a variable-length list always read with its snapshot, so
+    # JSONB instead of a child table. none_as_null stores Python None as SQL NULL, not JSON null.
+    network_interfaces: Mapped[list[dict] | None] = mapped_column(JSONB(none_as_null=True))

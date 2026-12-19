@@ -62,6 +62,11 @@ includes the routers. Database setup lives in
 
 - Exposes an HTTP API that returns JSON.
 - Validates input with Pydantic. Timestamps without a timezone are treated as UTC.
+- The investigation metrics added in Phase 1 are **optional** (default `None`),
+  so agents that do not send them keep working. `None` always means "not
+  available" and is never turned into `0`. They are range-checked:
+  percentages 0–100; load, sizes, throughput and IOPS non-negative; inode
+  and error/drop counts non-negative integers; at most 32 interfaces.
 - `POST /api/v1/metrics` flattens the nested snapshot into one
   `metric_snapshots` row and commits it; database errors roll back and return
   a generic `500` (details only in the server log).
@@ -99,6 +104,13 @@ includes the routers. Database setup lives in
     by time; PostgreSQL scans the index backwards for `ORDER BY timestamp
     DESC`, so one ascending index serves both directions. The index is also
     declared on the model so `alembic --autogenerate` does not try to drop it.
+  - `0004` adds 21 **nullable** columns for investigation evidence: load
+    average and CPU time breakdown, swap usage and activity, disk device,
+    I/O rates and inodes, and `network_interfaces` (JSONB). Nullable columns
+    without defaults are a metadata-only change in PostgreSQL 11+ (no table
+    rewrite); existing rows read as `NULL`. Per-interface data is JSONB
+    because it is a variable-length list that is always read with its
+    snapshot; `none_as_null` keeps Python `None` as SQL `NULL`.
 - The `servers` table existed before Alembic was introduced. Such a database
   is marked with `alembic stamp 0001` (no schema change) and then upgraded
   normally; a fresh database runs all migrations.

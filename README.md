@@ -49,7 +49,7 @@ montra/
 │   │   ├── thresholds.py     # Health thresholds (single source of truth), GET thresholds
 │   │   ├── models.py         # SQLAlchemy tables (metric_snapshots, servers)
 │   │   └── database.py       # DATABASE_URL, engine, sessions, get_db()
-│   ├── alembic/              # Database migrations (0001 servers, 0002 metric_snapshots, 0003 index)
+│   ├── alembic/              # Database migrations (0001–0004)
 │   ├── alembic.ini
 │   ├── tests/                # pytest tests (no database needed)
 │   └── requirements.txt
