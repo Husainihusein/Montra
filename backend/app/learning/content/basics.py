@@ -10,8 +10,10 @@ READING_FINDINGS = Lesson(
     summary="How Montra turns stored measurements into findings, and how to read statuses, percentiles and checks.",
     visuals=["sample-strip"],
     concept=[
-        "An investigation looks back over a window of stored samples for one host. The Montra agent "
-        "sends a sample about every 6 seconds, so a 15-minute window holds about 150 of them. Each "
+        "An investigation looks back over a window of stored samples for one host. Montra expects "
+        "the agent to send a sample about every 6 seconds (a configured interval), so it expects "
+        "about 150 samples in a 15-minute window. The real number can be lower when the agent "
+        "paused or stopped; the evidence coverage finding reports it. Each "
         "check (a rule) looks at a few metrics across the whole window and produces a finding: a "
         "status, what was measured, how the rule decided, and where the evidence is.",
         "Statuses, from most to least severe: `critical` needs attention now; `warning` is probably a "

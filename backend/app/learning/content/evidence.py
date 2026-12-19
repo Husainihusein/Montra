@@ -10,9 +10,12 @@ EVIDENCE_COVERAGE = Lesson(
     summary="Whether Montra received enough samples to judge the window, and where data is missing.",
     visuals=["coverage-strip"],
     concept=[
-        "Coverage is the share of expected samples that actually arrived. The agent is expected to "
-        "report about every 6 seconds, so a 15-minute window should contain about 150 samples. If "
-        "120 arrived, coverage is 80%.",
+        "Coverage is the share of expected samples that actually arrived. The expected number comes "
+        "from the configured expected interval of 6 seconds: a 15-minute window (900 seconds) is "
+        "expected to hold about 150 samples (900 ÷ 6). That is a reference for measuring coverage, "
+        "not a guaranteed count: the agent's real spacing varies slightly, and outages mean fewer "
+        "samples. If 120 arrived, coverage is 120 ÷ 150 = 80%. Coverage never exceeds 100%, even if "
+        "a few extra samples arrive.",
         "A gap is a stretch of time with no samples, longer than three expected intervals (18 "
         "seconds). Gaps before the first sample and after the last one count too: if the agent "
         "started halfway through the window, the first half is a gap.",

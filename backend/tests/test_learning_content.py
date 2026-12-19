@@ -228,3 +228,41 @@ def test_disk_lesson_describes_the_implemented_growth_projection() -> None:
     assert "growth rate in GB per hour" in text
     assert "free space divided by the growth rate" in text
     assert "straight-line projection" in text
+
+
+def test_load_per_cpu_is_described_as_a_comparison_not_utilisation() -> None:
+    item = LESSONS.get("load-average")
+    dumped = str(item.model_dump())
+    assert "is a comparison, not a measurement of CPU utilisation" in lesson_text("load-average")
+    assert "does not mean the CPUs were fully used" in lesson_text("load-average")
+    for implied_contention in ("full use on", "every task gets less time", "Every task gets less time"):
+        assert implied_contention not in dumped
+    assert item.status_guidance["ok"].startswith("Load stayed below") and "does not prove nothing waited" in item.status_guidance["ok"]
+
+
+def test_expected_sample_count_in_lessons_is_what_the_evidence_computes() -> None:
+    from datetime import timedelta
+
+    from investigation_factories import make_evidence
+
+    evidence = make_evidence([], minutes=15)
+    assert evidence.window_end - evidence.window_start == timedelta(minutes=15)
+    assert evidence.expected_samples == 150
+    assert "about 150 samples (900 ÷ 6)" in lesson_text("evidence-coverage")
+    assert "not a guaranteed count" in lesson_text("evidence-coverage")
+    assert "holds about 150" not in lesson_text("reading-findings")
+
+
+def test_swap_unknown_lists_exactly_the_rule_conditions() -> None:
+    """memory.swap is unknown when swap size data is insufficient, or when swap is configured but
+    swap-in data is insufficient. Swap usage and swap-out never make it unknown."""
+    guidance = LESSONS.get("swap").status_guidance["unknown"]
+    assert "swap size data was missing or too sparse" in guidance
+    assert "swap is configured but swap-in data was missing or too sparse" in guidance
+    assert "usage were missing" not in guidance
+    assert "no activity data gives unknown" not in lesson_text("swap")
+
+
+def test_no_lesson_states_a_bare_above_for_the_swap_activity_threshold() -> None:
+    for key in ("swap", "linux-memory"):
+        assert "above 0.1 MB/s" not in lesson_text(key).replace("at or above 0.1 MB/s", "")

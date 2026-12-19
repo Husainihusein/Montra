@@ -177,7 +177,10 @@ SWAP = Lesson(
         "Swap size and usage come from psutil's `swap_memory`. Swap-in and swap-out rates come from "
         "the kernel's `pswpin` and `pswpout` counters in `/proc/vmstat`, converted to MB/s between "
         "samples using the system's page size.",
-        "No swap configured is info. Swap configured but no activity data gives unknown. Average "
+        "The rule first needs swap size data: at least 10 values covering at least half the expected "
+        "samples, otherwise the finding is unknown. No swap configured (latest size 0) is info. If "
+        "swap is configured, it also needs swap-in data meeting the same requirement, otherwise "
+        "unknown. Average "
         "swap-in of 1 MB/s or more is critical. Swap-in at or above 0.1 MB/s in at least a quarter "
         "of samples is a warning. Swap in use but rarely read back is info, and swap unused is ok.",
     ],
@@ -186,7 +189,7 @@ SWAP = Lesson(
         "warning": "The kernel kept reading pages back from swap. Memory is tight enough to slow programs down; check memory pressure and the largest processes.",
         "info": "Either no swap is configured, or swap holds idle pages that are rarely read back. Idle pages in swap are harmless. Without swap, memory pressure leads to the OOM killer sooner.",
         "ok": "No swap was in use and nothing was read back from it.",
-        "unknown": "Montra did not have enough swap data to judge it. Either swap size and usage were missing (an older agent, or too few samples), or swap is configured but there was no swap activity data, so Montra cannot tell whether swap is being read back. This is not a healthy result.",
+        "unknown": "Montra did not have enough swap data to judge it. Either swap size data was missing or too sparse (fewer than 10 values, or under half the window), or swap is configured but swap-in data was missing or too sparse, so Montra cannot tell whether swap is being read back. An older agent is the usual cause. This is not a healthy result.",
     },
     commands=[
         Command(

@@ -149,7 +149,7 @@ LOAD_AVERAGE = Lesson(
     version=1,
     title="Load average",
     category="cpu",
-    summary="How many tasks were running, waiting for a CPU, or blocked in uninterruptible sleep, compared with the number of CPUs.",
+    summary="How many tasks were running, waiting for a CPU, or blocked in uninterruptible sleep, compared with the number of logical CPUs.",
     visuals=["run-queue", "load-decay"],
     concept=[
         "Linux's load average counts two kinds of tasks. Runnable tasks are running on a CPU or "
@@ -164,10 +164,15 @@ LOAD_AVERAGE = Lesson(
         "The three numbers (1, 5 and 15 minutes) are exponentially decaying averages, updated about "
         "every 5 seconds. They are not simple averages over those periods: recent samples weigh "
         "most, and a burst still shows in the 1-minute figure for a while after it ends.",
-        "Load is usually compared with the number of logical CPUs. Load per CPU above 1 means more "
-        "tasks were runnable or blocked than there are CPUs. Whether that is CPU contention depends "
-        "on how much of the load is runnable: vmstat's `r` column counts runnable tasks and its `b` "
-        "column counts blocked ones, and CPU usage and iowait show the same split over time.",
+        "Load per logical CPU (the load divided by the number of logical CPUs) is a comparison, not "
+        "a measurement of CPU utilisation. A value of 1 means the average number of runnable and "
+        "blocked tasks equalled the number of logical CPUs; it does not mean the CPUs were fully "
+        "used. For example, 8 tasks blocked on a slow disk give a load of about 8 on an 8-CPU "
+        "machine whose CPUs are almost idle.",
+        "Above 1 per CPU, there were on average more runnable or blocked tasks than logical CPUs. "
+        "That is CPU contention only if most of them were runnable. vmstat's `r` column counts "
+        "runnable tasks and its `b` column counts blocked ones; CPU usage and iowait show the same "
+        "split over time.",
     ],
     why_it_matters=[
         "When the runnable part of the load stays above the number of CPUs, tasks queue for CPU "
@@ -179,7 +184,8 @@ LOAD_AVERAGE = Lesson(
     ],
     how_montra_measures=[
         "Each sample reads `/proc/loadavg` (via `os.getloadavg`). The rule divides the 1-minute load "
-        "by the number of logical CPUs.",
+        "by the number of logical CPUs. That per-CPU figure is the comparison described above, not "
+        "CPU utilisation, which Montra measures separately.",
         "It is a warning when that is at or above 1 per CPU in at least 80% of samples, and critical "
         "at or above 2 per CPU. It also compares the latest 1-minute and 15-minute values to report "
         "a trend, and notes when CPU usage was not high at the same time, which suggests tasks were "
@@ -189,8 +195,8 @@ LOAD_AVERAGE = Lesson(
     ],
     status_guidance={
         "critical": "Load stayed at twice the number of logical CPUs or more. That alone does not say whether tasks were competing for CPUs or blocked on I/O: high CPU usage at the same time points to CPU contention, while moderate CPU usage with high iowait points to tasks blocked on storage.",
-        "warning": "Load stayed at or above the number of logical CPUs, so tasks were waiting, either for a CPU or for I/O. High CPU usage at the same time points to CPU contention; moderate CPU usage with iowait points to tasks blocked on storage.",
-        "ok": "Load stayed below the number of logical CPUs most of the time, so few tasks had to wait for a CPU or for I/O.",
+        "warning": "Load stayed at or above the number of logical CPUs: on average there were at least as many runnable or blocked tasks as CPUs. Blocked tasks were waiting for I/O; runnable tasks beyond the CPU count were waiting for a CPU. High CPU usage at the same time points to CPU contention; moderate CPU usage with iowait points to tasks blocked on storage.",
+        "ok": "Load stayed below the number of logical CPUs most of the time. That does not prove nothing waited: an average below 1 per CPU can still include short bursts, a few tasks blocked on I/O, or one thread limited by a single CPU. The iowait and CPU findings show those.",
         "unknown": UNKNOWN_NEEDS_DATA + " Load is also unknown when the number of logical CPUs was not reported.",
     },
     commands=[
@@ -200,7 +206,7 @@ LOAD_AVERAGE = Lesson(
             purpose="Prints the load averages directly from the kernel. Compare them with the number of logical CPUs, which `nproc` prints.",
             example_output="6.12 4.87 2.95 9/812 48213",
             output_fields=[
-                OutputField(field="6.12 4.87 2.95", meaning="Load averages over 1, 5 and 15 minutes.", look_for="Divide by the CPU count. Above 1 per CPU means more tasks were runnable or blocked than there are CPUs; vmstat shows which."),
+                OutputField(field="6.12 4.87 2.95", meaning="Load averages over 1, 5 and 15 minutes.", look_for="Divide by the number of logical CPUs to compare. Above 1 per CPU means more runnable or blocked tasks than CPUs on average, not that the CPUs were fully used; vmstat shows which kind dominates."),
                 OutputField(field="9/812", meaning="Runnable scheduling entities (threads) right now / total threads. D-state tasks are not in the first number."),
                 OutputField(field="48213", meaning="The most recently created process ID."),
             ],
@@ -208,7 +214,7 @@ LOAD_AVERAGE = Lesson(
                 "1-minute value well above the 15-minute value: load is rising now.",
                 "High load but a small first number in the runnable/total field: the load is probably coming from D-state tasks.",
             ],
-            healthy_looks_like="The 1-minute load is below the number of logical CPUs.",
+            healthy_looks_like="The 1-minute load below the number of logical CPUs, with vmstat's `b` near 0.",
         ),
         Command(
             id="vmstat-run-queue",
