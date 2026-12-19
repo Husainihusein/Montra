@@ -283,3 +283,12 @@ def test_reading_findings_describes_the_engine_overall_status_rule() -> None:
     assert "It is ok only when every health finding is ok" in text
     assert "the evidence coverage finding describes the data rather than the host" in text.lower()
     assert "worst status among the health findings" not in text
+
+
+def test_reading_findings_describes_check_outcomes_as_conditions() -> None:
+    """The UI shows check outcomes as Yes / No / Not evaluated (was the condition met?), because
+    a met condition such as "swap-in >= 1 MB/s" is not good news. The lesson must say the same."""
+    text = lesson_text("reading-findings")
+    assert "shown as Yes (the condition was met), No (it was not) or Not evaluated" in text
+    assert "Yes does not mean good" in text
+    assert "passed" not in text.lower()

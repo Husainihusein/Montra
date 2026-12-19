@@ -27,9 +27,12 @@ READING_FINDINGS = Lesson(
         "Sustained means most of the time, not once. Montra calls a level sustained when samples were "
         "at or above it in at least 80% of the window. A CPU that hits 100% for a few seconds is "
         "normal; a CPU that stays there is not.",
-        "Every finding lists the checks behind it. A check compares one measured value with a "
-        "threshold and is shown as passed, failed or not evaluated (when its data was missing). The "
-        "status follows directly from which checks passed, so you can always retrace the decision.",
+        "Every finding lists the checks behind it. A check states one condition, such as "
+        "\"average swap-in at or above 1 MB/s\", and compares the measured value with its threshold. "
+        "It is shown as Yes (the condition was met), No (it was not) or Not evaluated (its data was "
+        "missing). Yes does not mean good: whether a met condition is a problem depends on the "
+        "condition. The status follows directly from which conditions were met, so you can always "
+        "retrace the decision.",
     ],
     why_it_matters=[
         "A dashboard shows the present. An investigation explains a period: what happened, how bad "
@@ -45,8 +48,8 @@ READING_FINDINGS = Lesson(
         "limits that were used are stored with the evidence summary.",
         "The overall status combines the health findings. It is critical, warning or info if any "
         "health finding is (the most severe wins). Otherwise it is unknown if any health check "
-        "could not be evaluated, because a host can only be called healthy when every check was "
-        "evaluated and passed. It is ok only when every health finding is ok. The evidence "
+        "could not be evaluated, because a host can only be called healthy when every check could "
+        "be evaluated. It is ok only when every health finding is ok. The evidence "
         "coverage finding describes the data rather than the host, so it does not count. The "
         "number of unknown findings is always shown next to the overall status.",
     ],
