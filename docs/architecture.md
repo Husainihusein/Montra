@@ -65,6 +65,11 @@ includes the routers. Database setup lives in
     `psutil.cpu_percent`) and the user/system/iowait/steal split, so the agent
     still waits only 1 s per snapshot. Load average (1/5/15 min) comes from
     `os.getloadavg()`.
+  - **Memory:** swap total/used/% from `psutil.swap_memory()` (the percentage
+    is `None` when no swap is configured). Swap-in/out rates come from
+    `pswpin`/`pswpout` in `/proc/vmstat` times the real page size, read
+    directly because psutil reports 0 when those counters are missing and
+    assumes 4 KiB pages.
 - Failed sends are reported and skipped; the agent keeps running. There are no
   retries or buffering yet.
 - Not yet decided: authentication.

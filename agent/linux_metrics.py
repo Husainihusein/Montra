@@ -9,6 +9,7 @@ counter between two snapshots, exactly as the agent already does for network thr
 """
 
 import os
+import warnings
 
 import psutil
 
@@ -19,6 +20,11 @@ COLLECTION_ERRORS = (OSError, psutil.Error, AttributeError, NotImplementedError,
 # Names of collectors that have already printed a warning, so a metric that is permanently
 # unavailable (e.g. on WSL) is reported once instead of every few seconds.
 _warned: set[str] = set()
+
+
+def bytes_to_gb(num_bytes: int) -> float:
+    """Convert bytes to gigabytes (GiB, base 1024), rounded to 2 decimals."""
+    return round(num_bytes / (1024**3), 2)
 
 
 def rate_per_second(
@@ -103,3 +109,45 @@ def get_load_average() -> dict[str, float]:
     """
     load_1, load_5, load_15 = os.getloadavg()  # OSError if the system can't provide it
     return {"load_1": round(load_1, 2), "load_5": round(load_5, 2), "load_15": round(load_15, 2)}
+
+
+# --- Memory: swap ------------------------------------------------------------
+
+SWAP_UNAVAILABLE = {"swap_total_gb": None, "swap_used_gb": None, "swap_usage_percent": None}
+SWAP_COUNTERS_UNAVAILABLE = {"swap_in_bytes": None, "swap_out_bytes": None}
+
+VMSTAT_PATH = "/proc/vmstat"
+
+
+def get_swap_usage() -> dict[str, float | None]:
+    """How much swap exists and is in use. swap_total_gb == 0 means no swap is configured,
+    and then the usage percentage is None: 0 of 0 has no meaningful percentage."""
+    with warnings.catch_warnings():
+        # psutil warns when it can't read swap activity from /proc/vmstat; this function
+        # doesn't use those fields (read_swap_counters() does, without psutil's 0 fallback).
+        warnings.simplefilter("ignore", RuntimeWarning)
+        swap = psutil.swap_memory()
+    return {
+        "swap_total_gb": bytes_to_gb(swap.total),
+        "swap_used_gb": bytes_to_gb(swap.used),
+        "swap_usage_percent": clamp_percent(swap.percent) if swap.total > 0 else None,
+    }
+
+
+def read_swap_counters(vmstat_path: str = VMSTAT_PATH) -> dict[str, int | None]:
+    """Bytes swapped in and out since boot, from the kernel's pswpin/pswpout page counters.
+
+    Read directly instead of psutil.swap_memory().sin/sout because psutil reports 0 when the
+    counters are missing (unknown would look like "no swapping") and assumes 4 KiB pages.
+    """
+    page_size = os.sysconf("SC_PAGE_SIZE")
+    pages: dict[str, int] = {}
+    with open(vmstat_path, encoding="ascii") as vmstat:
+        for line in vmstat:
+            name, _, value = line.partition(" ")
+            if name in ("pswpin", "pswpout"):
+                pages[name] = int(value)
+    return {
+        "swap_in_bytes": pages["pswpin"] * page_size if "pswpin" in pages else None,
+        "swap_out_bytes": pages["pswpout"] * page_size if "pswpout" in pages else None,
+    }

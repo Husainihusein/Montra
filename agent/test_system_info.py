@@ -208,3 +208,35 @@ class TestCpuInfo(unittest.TestCase):
         self.assertIn("steal N/A", output.getvalue())
         # A measured zero is shown as zero, not N/A.
         self.assertIn("iowait 0.0%", output.getvalue())
+
+
+class TestSwapRates(unittest.TestCase):
+    def collect_with_swap_counters(self, counters: dict, previous: dict | None = None) -> dict:
+        from unittest.mock import patch
+
+        with patch("system_info.read_swap_counters", return_value=counters):
+            return collect_snapshot(previous)
+
+    def test_first_snapshot_has_no_swap_rate(self) -> None:
+        snapshot = self.collect_with_swap_counters({"swap_in_bytes": 0, "swap_out_bytes": 0})
+
+        self.assertIsNone(snapshot["memory"]["swap_in_mb_s"])
+        self.assertIsNone(snapshot["memory"]["swap_out_mb_s"])
+
+    def test_swap_rates_come_from_counter_growth(self) -> None:
+        first = self.collect_with_swap_counters({"swap_in_bytes": 0, "swap_out_bytes": 1_000})
+        second = self.collect_with_swap_counters(
+            {"swap_in_bytes": 6_000_000, "swap_out_bytes": 1_000}, previous=first
+        )
+
+        elapsed = second["network"]["elapsed_seconds"]
+        self.assertAlmostEqual(second["memory"]["swap_in_mb_s"], 6.0 / elapsed)
+        self.assertEqual(second["memory"]["swap_out_mb_s"], 0.0)
+
+    def test_unavailable_swap_activity_is_none(self) -> None:
+        unavailable = {"swap_in_bytes": None, "swap_out_bytes": None}
+        first = self.collect_with_swap_counters(unavailable)
+        second = self.collect_with_swap_counters(unavailable, previous=first)
+
+        self.assertIsNone(second["memory"]["swap_in_mb_s"])
+        self.assertIsNone(second["memory"]["swap_out_mb_s"])

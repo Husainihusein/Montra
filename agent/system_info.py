@@ -11,20 +11,20 @@ import psutil
 from api_client import send_snapshot
 from linux_metrics import (
     LOAD_UNAVAILABLE,
+    SWAP_COUNTERS_UNAVAILABLE,
+    SWAP_UNAVAILABLE,
+    bytes_to_gb,
     cpu_time_breakdown,
     get_load_average,
+    get_swap_usage,
     rate_per_second,
+    read_swap_counters,
     safe_collect,
     usage_from_times_percent,
 )
 
 # Seconds to wait between snapshots. Change this to collect more or less often.
 COLLECTION_INTERVAL = 5
-
-
-def bytes_to_gb(num_bytes: int) -> float:
-    """Convert bytes to gigabytes (GiB, base 1024), rounded to 2 decimals."""
-    return round(num_bytes / (1024**3), 2)
 
 
 def get_system_info() -> dict[str, str]:
@@ -56,6 +56,7 @@ def get_memory_info() -> dict[str, float]:
         "used_gb": bytes_to_gb(memory.used),
         "available_gb": bytes_to_gb(memory.available),
         "usage_percent": memory.percent,
+        **safe_collect("Swap usage", get_swap_usage, SWAP_UNAVAILABLE),
     }
 
 
@@ -121,7 +122,8 @@ def collect_snapshot(previous_snapshot: dict | None = None) -> dict:
     memory = get_memory_info()
     disk = get_disk_info("/")
     network = get_network_info()
-    # Record the time right after reading the network counters so they match.
+    swap_counters = safe_collect("Swap activity", read_swap_counters, SWAP_COUNTERS_UNAVAILABLE)
+    # Record the time right after reading the cumulative counters so they match.
     current_time = time.monotonic()
     # UTC in ISO 8601 with its offset, e.g. "2026-12-18T03:37:04+00:00", so the backend
     # knows exactly which moment this is, whatever timezone the machine is set to.
@@ -129,7 +131,7 @@ def collect_snapshot(previous_snapshot: dict | None = None) -> dict:
 
     # Raw cumulative counters, kept for the next snapshot's rate calculations.
     # Internal only: api_client.build_payload() removes them before sending.
-    counters = {"network": network}
+    counters = {"network": network, "swap": swap_counters}
 
     # First snapshot: there is no earlier reading to compare against yet, so every rate is None.
     previous_counters: dict = {}
@@ -144,6 +146,14 @@ def collect_snapshot(previous_snapshot: dict | None = None) -> dict:
     )
     download_mb_s = calculate_throughput_mb_s(
         network["bytes_received"], previous_network.get("bytes_received"), elapsed_seconds
+    )
+
+    previous_swap = previous_counters.get("swap", {})
+    memory["swap_in_mb_s"] = calculate_throughput_mb_s(
+        swap_counters["swap_in_bytes"], previous_swap.get("swap_in_bytes"), elapsed_seconds
+    )
+    memory["swap_out_mb_s"] = calculate_throughput_mb_s(
+        swap_counters["swap_out_bytes"], previous_swap.get("swap_out_bytes"), elapsed_seconds
     )
 
     return {
@@ -210,6 +220,15 @@ def print_report(snapshot: dict) -> None:
     print(f"  Used:             {memory['used_gb']} GB")
     print(f"  Available:        {memory['available_gb']} GB")
     print(f"  Usage:            {memory['usage_percent']}%")
+    print(
+        f"  Swap:             {format_optional(memory.get('swap_used_gb'), ' GB')} of "
+        f"{format_optional(memory.get('swap_total_gb'), ' GB')} "
+        f"({format_optional(memory.get('swap_usage_percent'), '%')})"
+    )
+    print(
+        f"  Swap in / out:    {format_throughput(memory.get('swap_in_mb_s'))} / "
+        f"{format_throughput(memory.get('swap_out_mb_s'))}"
+    )
 
     print(f"\n[Disk ({disk['path']})]")
     print(f"  Total:            {disk['total_gb']} GB")

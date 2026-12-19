@@ -5,6 +5,8 @@ Run from the agent folder:  python -m unittest test_linux_metrics -v
 """
 
 import io
+import os
+import tempfile
 import unittest
 from collections import namedtuple
 from contextlib import redirect_stdout
@@ -17,7 +19,9 @@ from linux_metrics import (
     counter_delta,
     cpu_time_breakdown,
     get_load_average,
+    get_swap_usage,
     rate_per_second,
+    read_swap_counters,
     safe_collect,
     usage_from_times_percent,
 )
@@ -183,6 +187,65 @@ class TestLoadAverage(unittest.TestCase):
             result = safe_collect("Load average", get_load_average, linux_metrics.LOAD_UNAVAILABLE)
 
         self.assertEqual(result, {"load_1": None, "load_5": None, "load_15": None})
+
+
+
+Swap = namedtuple("Swap", "total used free percent sin sout")
+GIB = 1024**3
+
+
+class TestSwapUsage(unittest.TestCase):
+    @patch("linux_metrics.psutil.swap_memory", return_value=Swap(2 * GIB, GIB // 4, 0, 12.5, 0, 0))
+    def test_reports_total_used_and_percent(self, _swap) -> None:
+        self.assertEqual(
+            get_swap_usage(),
+            {"swap_total_gb": 2.0, "swap_used_gb": 0.25, "swap_usage_percent": 12.5},
+        )
+
+    @patch("linux_metrics.psutil.swap_memory", return_value=Swap(0, 0, 0, 0.0, 0, 0))
+    def test_no_swap_configured_has_no_percentage(self, _swap) -> None:
+        usage = get_swap_usage()
+
+        self.assertEqual(usage["swap_total_gb"], 0.0)
+        self.assertIsNone(usage["swap_usage_percent"])
+
+
+class TestSwapCounters(unittest.TestCase):
+    def vmstat_file(self, text: str) -> str:
+        handle = tempfile.NamedTemporaryFile("w", suffix="vmstat", delete=False)
+        handle.write(text)
+        handle.close()
+        self.addCleanup(os.remove, handle.name)
+        return handle.name
+
+    @patch("linux_metrics.os.sysconf", return_value=4096)
+    def test_converts_pages_to_bytes(self, _sysconf) -> None:
+        path = self.vmstat_file("nr_free_pages 1\npswpin 20\npswpout 124\noom_kill 0\n")
+
+        self.assertEqual(read_swap_counters(path), {"swap_in_bytes": 81920, "swap_out_bytes": 507904})
+
+    @patch("linux_metrics.os.sysconf", return_value=65536)
+    def test_uses_the_real_page_size(self, _sysconf) -> None:
+        # e.g. ARM64 kernels with 64 KiB pages; psutil would assume 4 KiB.
+        path = self.vmstat_file("pswpin 2\npswpout 3\n")
+
+        self.assertEqual(read_swap_counters(path), {"swap_in_bytes": 131072, "swap_out_bytes": 196608})
+
+    def test_missing_counters_are_none_not_zero(self) -> None:
+        path = self.vmstat_file("nr_free_pages 1\npgpgin 5\n")
+
+        self.assertEqual(read_swap_counters(path), {"swap_in_bytes": None, "swap_out_bytes": None})
+
+    def test_unreadable_vmstat_gives_none_through_safe_collect(self) -> None:
+        linux_metrics._warned.clear()
+        with redirect_stdout(io.StringIO()):
+            result = safe_collect(
+                "Swap activity",
+                lambda: read_swap_counters("/nonexistent/vmstat"),
+                linux_metrics.SWAP_COUNTERS_UNAVAILABLE,
+            )
+
+        self.assertEqual(result, {"swap_in_bytes": None, "swap_out_bytes": None})
 
 
 if __name__ == "__main__":
