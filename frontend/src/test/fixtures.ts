@@ -1,4 +1,5 @@
-import type { MetricSnapshot, Thresholds } from "@/api/types"
+import type { Finding, InvestigationResponse, MetricSnapshot, Thresholds } from "@/api/types"
+import { REAL_INVESTIGATION } from "@/test/investigation-fixture"
 
 /** A snapshot shaped exactly like GET /api/v1/metrics/latest returns. */
 export function makeSnapshot(overrides: Partial<MetricSnapshot> = {}): MetricSnapshot {
@@ -58,4 +59,15 @@ export function makeThresholds(): Thresholds {
     memory: { warning: 80, critical: 90 },
     disk: { warning: 80, critical: 90 },
   }
+}
+
+/** A finding shaped like the backend's (a copy of the real cpu finding), with overrides. */
+export function makeFinding(overrides: Partial<Finding> = {}): Finding {
+  const base = REAL_INVESTIGATION.findings.find((finding) => finding.category === "cpu")!
+  return { ...structuredClone(base), ...overrides }
+}
+
+/** An investigation shaped like the backend's (a copy of the real response), with overrides. */
+export function makeInvestigation(overrides: Partial<InvestigationResponse> = {}): InvestigationResponse {
+  return { ...structuredClone(REAL_INVESTIGATION), ...overrides }
 }

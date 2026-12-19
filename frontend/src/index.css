@@ -55,6 +55,18 @@
   --status-warning: #e09a00;
   --status-critical: #dc3c3d;
 
+  /*
+   * Investigation statuses (StatusBadge). The dashboard keeps the three tokens above.
+   * Icons need 3:1 on every surface (checked by investigation-status.test.ts). In light mode
+   * --status-ok and --status-warning reach only 2.6:1 and 2.05:1, so badges use the
+   * "-strong" variants; critical already passes. Info is indigo (hue ~239) so it is not
+   * mistaken for the chart blue (hue ~212). Unknown is a neutral grey, never green.
+   */
+  --status-ok-strong: #0b8a20;
+  --status-warning-strong: #a86f00;
+  --status-info: #5c5fd6;
+  --status-unknown: #6b6f7a;
+
   --radius: 0.5rem;
 }
 
@@ -83,6 +95,12 @@
   --status-ok: #0aac23;
   --status-warning: #fbb315;
   --status-critical: #eb6263;
+
+  /* Dark surfaces: the dashboard's ok and warning already pass 3:1, so they are reused. */
+  --status-ok-strong: #0aac23;
+  --status-warning-strong: #fbb315;
+  --status-info: #9196f8;
+  --status-unknown: #8b8f99;
 }
 
 /* Expose the tokens as Tailwind colour utilities, e.g. bg-panel, text-status-ok. */
@@ -118,6 +136,10 @@
   --color-status-ok: var(--status-ok);
   --color-status-warning: var(--status-warning);
   --color-status-critical: var(--status-critical);
+  --color-status-ok-strong: var(--status-ok-strong);
+  --color-status-warning-strong: var(--status-warning-strong);
+  --color-status-info: var(--status-info);
+  --color-status-unknown: var(--status-unknown);
 
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);

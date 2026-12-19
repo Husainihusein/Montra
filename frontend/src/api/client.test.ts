@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 
-import { ApiError, NetworkError, getJson, isNotFound } from "@/api/client"
+import { ApiError, NetworkError, getJson, isNotFound, postJson } from "@/api/client"
 import { getLatestSnapshot, getMetricHistory } from "@/api/metrics"
 import { retryUnlessNotFound } from "@/lib/query-client"
 import { jsonResponse, makeSnapshot } from "@/test/fixtures"
@@ -72,5 +72,97 @@ describe("retryUnlessNotFound", () => {
     expect(retryUnlessNotFound(1, new NetworkError())).toBe(true)
     expect(retryUnlessNotFound(2, new NetworkError())).toBe(false)
     expect(retryUnlessNotFound(0, new ApiError(404, "No metric snapshots found."))).toBe(false)
+  })
+})
+
+describe("postJson", () => {
+  it("sends a JSON body with POST and returns the parsed response", async () => {
+    const fetchMock = mockFetch(async () => jsonResponse({ id: 7 }, 201))
+
+    await expect(postJson("/api/v1/investigations", { hostname: "montra-dev" })).resolves.toEqual({ id: 7 })
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe("/api/v1/investigations")
+    expect(init.method).toBe("POST")
+    expect(init.headers).toMatchObject({ "Content-Type": "application/json" })
+    expect(JSON.parse(init.body as string)).toEqual({ hostname: "montra-dev" })
+  })
+
+  it("turns FastAPI validation errors into readable messages and field errors, without the input", async () => {
+    mockFetch(async () =>
+      jsonResponse(
+        {
+          detail: [
+            { type: "greater_than_equal", loc: ["body", "window_minutes"], msg: "Input should be greater than or equal to 5", input: 2, ctx: { ge: 5 } },
+            { type: "string_too_short", loc: ["body", "hostname"], msg: "String should have at least 1 character", input: "secret-ish" },
+          ],
+        },
+        422,
+      ),
+    )
+
+    const error = await postJson("/x", {}).catch((caught: unknown) => caught)
+
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error).toMatchObject({
+      status: 422,
+      message: "Window minutes: Input should be greater than or equal to 5; Hostname: String should have at least 1 character",
+      fieldErrors: [
+        { field: "window_minutes", message: "Input should be greater than or equal to 5" },
+        { field: "hostname", message: "String should have at least 1 character" },
+      ],
+    })
+    expect((error as ApiError).message).not.toContain("secret-ish")
+    expect(JSON.stringify((error as ApiError).fieldErrors)).not.toContain("secret-ish")
+  })
+
+  it("reads a 422 whose detail is a plain string (window_end in the future)", async () => {
+    mockFetch(async () => jsonResponse({ detail: "window_end cannot be in the future." }, 422))
+
+    await expect(postJson("/x", {})).rejects.toMatchObject({
+      status: 422,
+      message: "window_end cannot be in the future.",
+      fieldErrors: [],
+    })
+  })
+
+  it("keeps a body-level validation error without a field name", async () => {
+    mockFetch(async () => jsonResponse({ detail: [{ loc: ["body"], msg: "Field required" }] }, 422))
+
+    await expect(postJson("/x", {})).rejects.toMatchObject({
+      message: "Field required",
+      fieldErrors: [{ field: "", message: "Field required" }],
+    })
+  })
+
+  it("falls back to the status text for an unrecognised error body", async () => {
+    mockFetch(async () => jsonResponse({ detail: [{ nonsense: true }] }, 422))
+
+    await expect(postJson("/x", {})).rejects.toMatchObject({ status: 422, fieldErrors: [] })
+  })
+
+  it("reports 404 and 500 answers as ApiError", async () => {
+    mockFetch(async () => jsonResponse({ detail: "No metric snapshots found for host 'x'." }, 404))
+    await expect(postJson("/x", {})).rejects.toMatchObject({ status: 404, message: "No metric snapshots found for host 'x'." })
+
+    mockFetch(async () => jsonResponse({ detail: "Could not create the investigation." }, 500))
+    await expect(postJson("/x", {})).rejects.toMatchObject({ status: 500 })
+  })
+
+  it("reports a failed connection as NetworkError and sends the request only once", async () => {
+    const fetchMock = mockFetch(async () => {
+      throw new TypeError("Failed to fetch")
+    })
+
+    await expect(postJson("/x", {})).rejects.toBeInstanceOf(NetworkError)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it("lets a cancellation through unchanged", async () => {
+    mockFetch(async () => {
+      throw new DOMException("The operation was aborted.", "AbortError")
+    })
+
+    await expect(postJson("/x", {})).rejects.toMatchObject({ name: "AbortError" })
   })
 })

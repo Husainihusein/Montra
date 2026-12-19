@@ -103,3 +103,121 @@ export interface Thresholds {
   memory: Threshold
   disk: Threshold
 }
+
+// --- Investigations ------------------------------------------------------------
+// Hand-written mirrors of backend/app/investigations/schemas.py. Datetimes are ISO 8601
+// strings with a timezone. Keep the unions in step with the backend Literals.
+
+/** A finding's judgement. "unknown" means it could not be evaluated, never "healthy". */
+export type InvestigationStatus = "critical" | "warning" | "info" | "ok" | "unknown"
+export type FindingCategory = "evidence" | "cpu" | "memory" | "disk" | "network"
+export type InvestigationScope = "all" | "cpu" | "memory" | "disk" | "network"
+/** Investigations are stored once complete; Phase 4 may add pending states. */
+export type InvestigationState = "completed"
+export type Aggregation =
+  | "latest" | "mean" | "p95" | "max" | "min" | "fraction" | "total" | "rate" | "count" | "value" | "correlation"
+export type CheckOperator = ">=" | ">" | "<=" | "<" | "=="
+
+/** One measured fact, e.g. the 95th percentile of CPU usage over the window. */
+export interface Observation {
+  key: string
+  metric: string | null
+  label: string
+  value: number | string | null
+  unit: string | null
+  aggregation: Aggregation
+}
+
+/** One condition a rule evaluated. passed is null when it could not be evaluated. */
+export interface Check {
+  id: string
+  description: string
+  metric: string | null
+  operator: CheckOperator | null
+  value: number | null
+  threshold: number | null
+  passed: boolean | null
+}
+
+/** Where a finding's evidence lives: a series, a snapshot, a device, an interface or a window. */
+export interface EvidenceRef {
+  kind: "series" | "snapshot" | "device" | "interface" | "window"
+  metric: string | null
+  snapshot_id: number | null
+  timestamp: string | null
+  start: string | null
+  end: string | null
+  name: string | null
+  path: string | null
+  value: number | null
+  note: string | null
+}
+
+export interface Finding {
+  rule_id: string
+  rule_version: number
+  category: FindingCategory
+  lesson_key: string
+  status: InvestigationStatus
+  title: string
+  summary: string
+  observations: Observation[]
+  reasoning: Check[]
+  evidence_refs: EvidenceRef[]
+}
+
+export type StatusCounts = Record<InvestigationStatus, number>
+
+/** POST /api/v1/investigations body. window_end must include a timezone. */
+export interface InvestigationRequest {
+  hostname: string
+  scope?: InvestigationScope
+  /** 5 to 1440 minutes; the backend defaults to 15. */
+  window_minutes?: number
+  window_end?: string | null
+}
+
+/** One row of GET /api/v1/investigations (no findings). */
+export interface InvestigationSummary {
+  id: number
+  hostname: string
+  scope: InvestigationScope
+  status: InvestigationState
+  /** As computed and stored by the backend engine (see lib/investigation-status for how it
+   * relates to the frontend's own worstStatus). */
+  overall_status: InvestigationStatus
+  window_start: string
+  window_end: string
+  requested_at: string
+  completed_at: string | null
+  engine_version: string
+  status_counts: StatusCounts
+}
+
+/** Thresholds as stored with an investigation: warning/critical pairs or single numbers. */
+export type InvestigationLimits = Record<string, number | Threshold>
+
+/**
+ * The evidence description stored with an investigation. The backend types it as a plain
+ * dictionary, so every field is optional here: read it defensively.
+ */
+export interface EvidenceSummary {
+  samples?: number
+  expected_samples?: number
+  sample_coverage?: number
+  expected_interval_seconds?: number
+  observed_median_interval_seconds?: number | null
+  first_sample_at?: string | null
+  last_sample_at?: string | null
+  gap_count?: number
+  total_gap_seconds?: number
+  largest_gap_seconds?: number | null
+  metric_coverage?: Record<string, number>
+  limits?: InvestigationLimits
+}
+
+/** POST /api/v1/investigations and GET /api/v1/investigations/{id}. */
+export interface InvestigationResponse extends InvestigationSummary {
+  evidence_summary: EvidenceSummary
+  findings: Finding[]
+}

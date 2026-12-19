@@ -16,12 +16,15 @@ npm run build       # production build into dist/
 
 | Path | Purpose |
 |------|---------|
-| `src/api/` | `types.ts` mirrors the backend response model; `client.ts` wraps `fetch` (`ApiError` / `NetworkError`); `metrics.ts` and `thresholds.ts` have one function per endpoint |
+| `src/api/` | `types.ts` mirrors the backend response models (hand-written; `src/test/investigation-fixture.ts`, a real response, keeps the investigation types aligned); `client.ts` wraps `fetch` (`getJson`, `postJson`, `ApiError` with 422 field errors, `NetworkError`); `metrics.ts`, `thresholds.ts` and `investigations.ts` have one function per endpoint |
 | `src/hooks/use-metrics.ts` | TanStack Query hooks: default host, latest snapshot, history (polling) |
+| `src/hooks/use-investigations.ts` | Investigation list, one investigation (cached for good: it never changes) and creation (never retried; refreshes the history) |
 | `src/hooks/use-thresholds.ts` | Health thresholds from `GET /api/v1/thresholds`: fetched once; retried every 10 s while failing |
 | `src/lib/` | Formatting, status helpers (threshold values come from the backend), chart data with gap detection, the shared `QueryClient` |
 | `src/app/` | React Router routes (`routes.tsx`: `/`, `/investigations`, `/investigations/:id`, `/learn`, `/learn/:key`, not found), `AppShell` (header navigation and theme), placeholders for pages still to be built |
 | `src/components/dashboard/` | `Dashboard`, `DashboardToolbar` (time range, refresh interval, connection status), `Panel`, `StatTile`, `TimeSeriesChart`, `HostSummary`, `RecentSamplesTable`, loading/empty/unreachable states |
+| `src/lib/investigation-status.ts` | Investigation status vocabulary (Critical, Warning, Info, OK, Unknown) and `worstStatus` |
+| `src/components/investigations/` | `StatusBadge` |
 | `src/components/theme/` | `ThemeProvider`, `useTheme`, `ThemeToggle` |
 | `src/components/ui/` | shadcn/ui components (generated; edit with care) |
 | `src/index.css` | Tailwind setup and all theme tokens |
@@ -40,3 +43,9 @@ Chart series use `--chart-1` (blue) and `--chart-2` (orange), validated as a
 colourblind-safe pair on both panel surfaces. Status colours
 (`--status-ok/warning/critical`) are reserved for health and always appear
 with an icon and a text label.
+
+Investigation badges use their own tokens: `--status-info` (indigo, distinct
+from the chart blue), `--status-unknown` (neutral grey), and
+`--status-ok-strong` / `--status-warning-strong`, darker in light mode because
+the dashboard's ok and warning fall below 3:1 there. A test re-measures them:
+icons at least 3:1 and badge text at least 4.5:1 on every surface, both themes.

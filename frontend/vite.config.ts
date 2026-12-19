@@ -22,6 +22,7 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
-    css: false,
+    // CSS stays off in tests, except ?raw imports: the contrast test reads the theme tokens.
+    css: { include: [/\.css\?raw$/] },
   },
 })
