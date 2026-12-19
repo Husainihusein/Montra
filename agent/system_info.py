@@ -119,6 +119,27 @@ def format_optional(value: float | int | None, unit: str = "") -> str:
     return f"{value}{unit}"
 
 
+def format_small_gb(value_gb: float | None) -> str:
+    """A size that can be tiny (e.g. swap in use): GB above 0.01 GB, otherwise MB or KB, so a
+    small non-zero amount never prints as 0.0 GB. Binary units, like the rest of the report."""
+    if value_gb is None:
+        return "N/A"
+    if value_gb == 0 or value_gb >= 0.01:
+        return f"{value_gb:.2f} GB"
+    if value_gb * 1024 >= 0.01:
+        return f"{value_gb * 1024:.2f} MB"
+    return f"{value_gb * 1024 * 1024:.0f} KB"
+
+
+def format_small_percent(percent: float | None) -> str:
+    """A percentage that can be tiny: two significant figures below 0.1%, never "0.0%"."""
+    if percent is None:
+        return "N/A"
+    if percent == 0 or percent >= 0.1:
+        return f"{percent:.1f}%"
+    return f"{percent:.2g}%"
+
+
 def format_iops(iops: float | None) -> str:
     return "N/A" if iops is None else f"{iops:.1f}"
 
@@ -266,9 +287,9 @@ def print_report(snapshot: dict) -> None:
     print(f"  Available:        {memory['available_gb']} GB")
     print(f"  Usage:            {memory['usage_percent']}%")
     print(
-        f"  Swap:             {format_optional(memory.get('swap_used_gb'), ' GB')} of "
+        f"  Swap:             {format_small_gb(memory.get('swap_used_gb'))} of "
         f"{format_optional(memory.get('swap_total_gb'), ' GB')} "
-        f"({format_optional(memory.get('swap_usage_percent'), '%')})"
+        f"({format_small_percent(memory.get('swap_usage_percent'))})"
     )
     print(
         f"  Swap in / out:    {format_throughput(memory.get('swap_in_mb_s'))} / "

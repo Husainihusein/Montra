@@ -129,8 +129,11 @@ def get_swap_usage() -> dict[str, float | None]:
         swap = psutil.swap_memory()
     return {
         "swap_total_gb": bytes_to_gb(swap.total),
-        "swap_used_gb": bytes_to_gb(swap.used),
-        "swap_usage_percent": clamp_percent(swap.percent) if swap.total > 0 else None,
+        # Not rounded: rounding to 0.01 GiB turns up to ~5 MiB of real swap use into 0, which
+        # reads as "swap unused". The backend stores double precision, so nothing is lost.
+        "swap_used_gb": swap.used / 1024**3,
+        # Computed from bytes because psutil rounds swap percent to 0.1 (0.023% would be 0.0).
+        "swap_usage_percent": clamp_percent(swap.used / swap.total * 100) if swap.total > 0 else None,
     }
 
 

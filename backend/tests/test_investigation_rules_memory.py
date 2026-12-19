@@ -169,3 +169,24 @@ def test_swap_checks_say_at_or_above_as_computed() -> None:
     active = next(check for check in result.reasoning if check.id == "swap_in.active_fraction")
 
     assert active.description.startswith("Swap-in at or above 0.1 MB/s")
+
+
+def test_small_nonzero_swap_usage_is_info_and_displayed_in_mb() -> None:
+    small = 495_616 / 1024**3  # 484 KiB
+    result = memory.swap(make_evidence(make_samples(150, swap_used_gb=small, swap_usage_percent=0.0230789, swap_in_mb_s=0.0)))
+
+    assert (result.status, result.title) == ("info", "Swap holds idle pages")
+    assert result.summary.startswith("0.47 MB of swap is in use")
+    observed = {o.key: o.value for o in result.observations}
+    assert observed["swap_used_gb.latest"] == pytest.approx(0.000462)
+    assert observed["swap_usage_percent.latest"] == pytest.approx(0.0231)
+
+
+@pytest.mark.parametrize(
+    ("used_gb", "shown"),
+    [(0.25, "0.25 GB"), (2048 / 1024**3, "2 KB"), (5 / 1024, "5.00 MB")],
+)
+def test_swap_amounts_are_shown_in_a_readable_unit(used_gb, shown) -> None:
+    result = memory.swap(make_evidence(make_samples(150, swap_used_gb=used_gb, swap_in_mb_s=0.0)))
+
+    assert result.summary.startswith(f"{shown} of swap is in use")

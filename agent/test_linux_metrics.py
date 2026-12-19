@@ -497,3 +497,38 @@ class TestInterfaceErrorDeltas(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+SMALL_SWAP_BYTES = 495_616  # 484 KiB: real swap use seen on a WSL2 machine
+
+
+class TestSmallSwapUsage(unittest.TestCase):
+    """Small non-zero swap use must stay non-zero: rounding to 0.01 GiB used to make it 0."""
+
+    # psutil itself rounds percent to 0.1, so it reports 0.0 here.
+    @patch("linux_metrics.psutil.swap_memory", return_value=Swap(2 * GIB, SMALL_SWAP_BYTES, 0, 0.0, 0, 0))
+    def test_small_usage_is_sent_unrounded(self, _swap) -> None:
+        usage = get_swap_usage()
+
+        self.assertGreater(usage["swap_used_gb"], 0)
+        self.assertEqual(usage["swap_used_gb"], SMALL_SWAP_BYTES / 1024**3)
+        self.assertGreater(usage["swap_usage_percent"], 0)
+        self.assertAlmostEqual(usage["swap_usage_percent"], SMALL_SWAP_BYTES / (2 * GIB) * 100)
+
+    @patch("linux_metrics.psutil.swap_memory", return_value=Swap(2 * GIB, SMALL_SWAP_BYTES, 0, 0.0, 0, 0))
+    def test_small_usage_survives_the_json_payload(self, _swap) -> None:
+        import json
+
+        from api_client import build_payload
+
+        usage = get_swap_usage()
+        sent = json.loads(json.dumps(build_payload({"memory": dict(usage)})))
+
+        self.assertEqual(sent["memory"]["swap_used_gb"], usage["swap_used_gb"])
+        self.assertGreater(sent["memory"]["swap_used_gb"], 0)
+
+    @patch("linux_metrics.psutil.swap_memory", return_value=Swap(2 * GIB, 0, 0, 0.0, 0, 0))
+    def test_zero_usage_stays_exactly_zero(self, _swap) -> None:
+        usage = get_swap_usage()
+
+        self.assertEqual((usage["swap_used_gb"], usage["swap_usage_percent"]), (0.0, 0.0))

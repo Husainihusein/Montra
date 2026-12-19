@@ -26,6 +26,15 @@ from app.investigations.schemas import Check, RuleResult
 from app.thresholds import THRESHOLDS
 
 
+def _size(gb: float | None) -> str:
+    """Swap amounts can be tiny: show MB or KB below 0.01 GB rather than "0.00 GB"."""
+    if gb is None or gb == 0 or gb >= 0.01:
+        return fmt(gb, " GB", 2)
+    if gb * 1024 >= 0.01:
+        return fmt(gb * 1024, " MB", 2)
+    return fmt(gb * 1024 * 1024, " KB", 0)
+
+
 def _swap_activity_check(evidence: EvidenceBundle) -> tuple[Check, bool]:
     """Whether swap-in was active often enough to count, and whether that is known."""
     limits = evidence.limits
@@ -115,8 +124,9 @@ def swap(evidence: EvidenceBundle) -> RuleResult:
     configured = value_check("swap_total.configured", "Swap space is configured", "swap_total_gb", total_gb, ">", 0)
     observations = [
         *series_observations(total, "Swap size", "GB", ("latest",)),
-        *series_observations(used, "Swap used", "GB", ("max", "latest")),
-        *series_observations(evidence.series("swap_usage_percent"), "Swap usage", "%", ("max", "latest")),
+        # 6 decimals of a GB is about 1 KB, so a small non-zero amount stays visible.
+        *series_observations(used, "Swap used", "GB", ("max", "latest"), digits=6),
+        *series_observations(evidence.series("swap_usage_percent"), "Swap usage", "%", ("max", "latest"), digits=4),
     ]
 
     if not configured.passed:
@@ -177,7 +187,7 @@ def swap(evidence: EvidenceBundle) -> RuleResult:
     elif in_use.passed:
         status, title = "info", "Swap holds idle pages"
         summary = (
-            f"{fmt(used.latest.value, ' GB', 2)} of swap is in use, but {activity}. Idle pages parked in swap "
+            f"{_size(used.latest.value)} of swap is in use, but {activity}. Idle pages parked in swap "
             "are harmless: what hurts is reading them back, and that is rare here."
         )
     else:

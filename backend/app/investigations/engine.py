@@ -29,7 +29,9 @@ logger = logging.getLogger(__name__)
 # 1.0.1  Wording only: cpu.load's ok summary counts runnable and blocked tasks; swap-in checks
 #        say "at or above" (as computed); the swap size check is labelled swap size.
 # 1.1.0  memory.swap v2: missing or sparse swap usage gives unknown instead of ok "Swap unused".
-ENGINE_VERSION = "1.1.0"
+# 1.1.1  Display only: memory.swap shows small swap amounts in MB or KB and keeps 6 decimals
+#        of GB in its observations, so small non-zero usage no longer reads as 0.00 GB.
+ENGINE_VERSION = "1.1.1"
 
 
 def select_rules(scope: Scope, rules: tuple[RuleSpec, ...] = ALL_RULES) -> list[RuleSpec]:

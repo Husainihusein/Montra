@@ -319,3 +319,18 @@ class TestInterfaceErrors(unittest.TestCase):
             print_report(snapshot)
 
         self.assertIn("Interfaces:       N/A", output.getvalue())
+
+
+class TestSmallValueFormatting(unittest.TestCase):
+    def test_small_swap_is_never_printed_as_zero(self) -> None:
+        from system_info import format_small_gb, format_small_percent
+
+        self.assertEqual(format_small_gb(495_616 / 1024**3), "0.47 MB")
+        self.assertEqual(format_small_gb(2048 / 1024**3), "2 KB")
+        self.assertEqual(format_small_gb(0.25), "0.25 GB")
+        self.assertEqual(format_small_gb(0.0), "0.00 GB")
+        self.assertEqual(format_small_gb(None), "N/A")
+        self.assertEqual(format_small_percent(0.0230789), "0.023%")
+        self.assertEqual(format_small_percent(12.5), "12.5%")
+        self.assertEqual(format_small_percent(0.0), "0.0%")
+        self.assertEqual(format_small_percent(None), "N/A")

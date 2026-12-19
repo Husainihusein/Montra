@@ -761,3 +761,32 @@ def test_network_interfaces_column_stores_none_as_sql_null() -> None:
     # Without none_as_null, SQLAlchemy would write the JSON value null instead of SQL NULL.
     column_type = MetricSnapshotRecord.__table__.columns["network_interfaces"].type
     assert column_type.none_as_null is True
+
+
+# --- Precision: small non-zero swap use must survive storage and the API ---------------
+
+SMALL_SWAP_GB = 495_616 / 1024**3  # 484 KiB, sent unrounded by the agent
+SMALL_SWAP_PERCENT = 495_616 / (2 * 1024**3) * 100  # 0.0230789…%
+
+
+def test_small_swap_values_are_stored_unrounded(db_session: MagicMock) -> None:
+    snapshot = make_full_snapshot()
+    snapshot["memory"].update(swap_used_gb=SMALL_SWAP_GB, swap_usage_percent=SMALL_SWAP_PERCENT)
+
+    assert client.post(METRICS_URL, json=snapshot).status_code == 202
+    record = saved_record(db_session)
+
+    # Columns are double precision (migration 0004), so the exact float is what gets inserted.
+    assert MetricSnapshotRecord.__table__.c.swap_used_gb.type.__class__.__name__ in ("Float", "Double")
+    assert record.swap_used_gb == SMALL_SWAP_GB > 0
+    assert record.swap_usage_percent == SMALL_SWAP_PERCENT > 0
+
+
+def test_small_swap_values_are_served_unrounded(db_session: MagicMock) -> None:
+    columns = {**NEW_COLUMNS, "swap_used_gb": SMALL_SWAP_GB, "swap_usage_percent": SMALL_SWAP_PERCENT}
+    db_session.scalars.return_value.first.return_value = make_record(9, 43, **columns)
+
+    memory = client.get(LATEST_URL).json()["memory"]
+
+    assert memory["swap_used_gb"] == SMALL_SWAP_GB > 0
+    assert memory["swap_usage_percent"] == SMALL_SWAP_PERCENT > 0
