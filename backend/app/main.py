@@ -4,6 +4,7 @@ from fastapi import FastAPI
 
 from app import metrics, thresholds
 from app.investigations import router as investigations
+from app.learning import router as lessons
 
 APP_NAME = "Montra"
 APP_VERSION = "0.1.0"
@@ -12,6 +13,7 @@ app = FastAPI(title=APP_NAME, version=APP_VERSION)
 app.include_router(metrics.router)
 app.include_router(thresholds.router)
 app.include_router(investigations.router)
+app.include_router(lessons.router)
 
 
 @app.get("/")

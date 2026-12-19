@@ -1,0 +1,3 @@
+"""Lessons: cpu."""
+
+LESSONS = ()
