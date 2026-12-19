@@ -1,5 +1,5 @@
-import { Dashboard } from "@/components/dashboard/dashboard"
+import { AppRoutes } from "@/app/routes"
 
 export default function App() {
-  return <Dashboard />
+  return <AppRoutes />
 }

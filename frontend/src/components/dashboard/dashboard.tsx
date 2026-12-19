@@ -3,6 +3,7 @@ import { useMemo, useState, type ReactNode } from "react"
 
 import { NetworkError, isNotFound } from "@/api/client"
 import type { MetricSnapshot, Thresholds } from "@/api/types"
+import { DashboardToolbar, type ConnectionState } from "@/components/dashboard/dashboard-toolbar"
 import { HostSummary } from "@/components/dashboard/host-summary"
 import { Panel } from "@/components/dashboard/panel"
 import { RecentSamplesTable } from "@/components/dashboard/recent-samples-table"
@@ -14,7 +15,6 @@ import {
   ThresholdsUnavailable,
 } from "@/components/dashboard/states"
 import { TimeSeriesChart, type ChartSeries } from "@/components/dashboard/time-series-chart"
-import { AppHeader, type ConnectionState } from "@/components/layout/app-header"
 import {
   useDefaultHost,
   useLatestSnapshot,
@@ -107,8 +107,8 @@ export function Dashboard() {
   }
 
   return (
-    <div className="min-h-svh">
-      <AppHeader
+    <main className="mx-auto flex max-w-[1600px] flex-col gap-3 px-4 py-4 sm:px-6">
+      <DashboardToolbar
         hostname={hostname}
         limit={limit}
         onLimitChange={setLimit}
@@ -116,8 +116,8 @@ export function Dashboard() {
         onRefreshIntervalChange={setRefreshInterval}
         connection={connection}
       />
-      <main className="mx-auto flex max-w-[1600px] flex-col gap-3 px-4 py-4 sm:px-6">{body}</main>
-    </div>
+      {body}
+    </main>
   )
 }
 
