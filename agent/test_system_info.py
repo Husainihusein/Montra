@@ -148,3 +148,63 @@ class TestSnapshotCounters(unittest.TestCase):
 
         self.assertIsNone(second["network"]["upload_mb_s"])
         self.assertIsNone(second["network"]["download_mb_s"])
+
+
+class TestCpuInfo(unittest.TestCase):
+    def test_one_measurement_gives_usage_and_breakdown(self) -> None:
+        from collections import namedtuple
+        from unittest.mock import patch
+
+        import system_info
+
+        Times = namedtuple("Times", "user nice system idle iowait irq softirq steal guest guest_nice")
+        times = Times(30.0, 0.0, 10.0, 50.0, 8.0, 0.0, 0.0, 2.0, 0.0, 0.0)
+
+        with (
+            patch.object(system_info.psutil, "cpu_times_percent", return_value=times) as measure,
+            patch("linux_metrics.os.getloadavg", return_value=(2.0, 1.5, 1.0)),
+        ):
+            cpu = system_info.get_cpu_info()
+
+        # Exactly one blocking 1-second measurement per snapshot, as before.
+        measure.assert_called_once_with(interval=1)
+        self.assertEqual(cpu["usage_percent"], 42.0)
+        self.assertEqual(cpu["iowait_percent"], 8.0)
+        self.assertEqual(cpu["steal_percent"], 2.0)
+        self.assertEqual(cpu["load_1"], 2.0)
+
+    def test_report_shows_unavailable_load_as_na(self) -> None:
+        snapshot = {
+            "timestamp": "2026-12-18T03:37:04+00:00",
+            "system": {"hostname": "montra-dev", "os": "Linux"},
+            "cpu": {
+                "usage_percent": 7.5,
+                "logical_cores": 8,
+                "physical_cores": 4,
+                "load_1": None,
+                "load_5": None,
+                "load_15": None,
+                "user_percent": 5.0,
+                "system_percent": 2.5,
+                "iowait_percent": 0.0,
+                "steal_percent": None,
+            },
+            "memory": {"total_gb": 15.5, "used_gb": 3.21, "available_gb": 11.87, "usage_percent": 23.4},
+            "disk": {"path": "/", "total_gb": 100.0, "used_gb": 12.4, "free_gb": 87.6, "usage_percent": 12.4},
+            "network": {
+                "bytes_sent": 1,
+                "bytes_received": 2,
+                "elapsed_seconds": None,
+                "upload_mb_s": None,
+                "download_mb_s": None,
+            },
+        }
+
+        output = io.StringIO()
+        with redirect_stdout(output):
+            print_report(snapshot)
+
+        self.assertIn("Load (1/5/15 m):  N/A /", output.getvalue())
+        self.assertIn("steal N/A", output.getvalue())
+        # A measured zero is shown as zero, not N/A.
+        self.assertIn("iowait 0.0%", output.getvalue())

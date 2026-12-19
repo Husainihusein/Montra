@@ -9,7 +9,14 @@ from datetime import datetime, timezone
 import psutil
 
 from api_client import send_snapshot
-from linux_metrics import rate_per_second
+from linux_metrics import (
+    LOAD_UNAVAILABLE,
+    cpu_time_breakdown,
+    get_load_average,
+    rate_per_second,
+    safe_collect,
+    usage_from_times_percent,
+)
 
 # Seconds to wait between snapshots. Change this to collect more or less often.
 COLLECTION_INTERVAL = 5
@@ -29,12 +36,16 @@ def get_system_info() -> dict[str, str]:
 
 
 def get_cpu_info() -> dict[str, float | int | None]:
+    # Measures CPU time over 1 second, so this call takes ~1 second. One measurement gives
+    # both overall usage and the breakdown, so the agent still waits only once per snapshot.
+    times = psutil.cpu_times_percent(interval=1)
     return {
-        # Measures CPU usage over 1 second, so this call takes ~1 second.
-        "usage_percent": psutil.cpu_percent(interval=1),
+        "usage_percent": usage_from_times_percent(times),
         "logical_cores": psutil.cpu_count(logical=True),
         # Can be None on some systems (e.g. certain VMs).
         "physical_cores": psutil.cpu_count(logical=False),
+        **cpu_time_breakdown(times),
+        **safe_collect("Load average", get_load_average, LOAD_UNAVAILABLE),
     }
 
 
@@ -89,6 +100,14 @@ def format_throughput(throughput_mb_s: float | None) -> str:
     if throughput_mb_s < 1:
         return f"{throughput_mb_s * 1000:.2f} KB/s"
     return f"{throughput_mb_s:.2f} MB/s"
+
+
+def format_optional(value: float | int | None, unit: str = "") -> str:
+    """Show a metric that may be unavailable: "N/A" for None (or a missing key, read with
+    .get()), never a misleading 0."""
+    if value is None:
+        return "N/A"
+    return f"{value}{unit}"
 
 
 def collect_snapshot(previous_snapshot: dict | None = None) -> dict:
@@ -175,6 +194,16 @@ def print_report(snapshot: dict) -> None:
     print(f"  Usage:            {cpu['usage_percent']}%")
     print(f"  Logical cores:    {cpu['logical_cores']}")
     print(f"  Physical cores:   {cpu['physical_cores']}")
+    print(
+        f"  Load (1/5/15 m):  {format_optional(cpu.get('load_1'))} / "
+        f"{format_optional(cpu.get('load_5'))} / {format_optional(cpu.get('load_15'))}"
+    )
+    print(
+        f"  Time split:       user {format_optional(cpu.get('user_percent'), '%')}, "
+        f"system {format_optional(cpu.get('system_percent'), '%')}, "
+        f"iowait {format_optional(cpu.get('iowait_percent'), '%')}, "
+        f"steal {format_optional(cpu.get('steal_percent'), '%')}"
+    )
 
     print("\n[Memory]")
     print(f"  Total:            {memory['total_gb']} GB")

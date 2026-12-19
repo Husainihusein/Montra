@@ -6,12 +6,34 @@ Run from the agent folder:  python -m unittest test_linux_metrics -v
 
 import io
 import unittest
+from collections import namedtuple
 from contextlib import redirect_stdout
+from unittest.mock import patch
 
 import psutil
 
 import linux_metrics
-from linux_metrics import counter_delta, rate_per_second, safe_collect
+from linux_metrics import (
+    counter_delta,
+    cpu_time_breakdown,
+    get_load_average,
+    rate_per_second,
+    safe_collect,
+    usage_from_times_percent,
+)
+
+# Shaped like psutil.cpu_times_percent() on Linux, and on a platform without iowait/steal.
+LinuxCpuTimes = namedtuple(
+    "LinuxCpuTimes",
+    "user nice system idle iowait irq softirq steal guest guest_nice",
+)
+BasicCpuTimes = namedtuple("BasicCpuTimes", "user nice system idle")
+
+
+def linux_times(**values: float) -> LinuxCpuTimes:
+    fields = dict.fromkeys(LinuxCpuTimes._fields, 0.0)
+    fields.update(values)
+    return LinuxCpuTimes(**fields)
 
 
 class TestRatePerSecond(unittest.TestCase):
@@ -108,6 +130,59 @@ class TestSafeCollect(unittest.TestCase):
 
         with self.assertRaises(TypeError):
             self.run_quietly("CPU", buggy, {})
+
+
+
+class TestCpuUsage(unittest.TestCase):
+    def test_usage_is_everything_except_idle_and_iowait(self) -> None:
+        times = linux_times(user=6.0, system=3.0, iowait=20.0, idle=70.0, softirq=1.0)
+
+        self.assertEqual(usage_from_times_percent(times), 10.0)
+
+    def test_usage_is_clamped_when_rounding_overshoots(self) -> None:
+        # Each field is rounded to 0.1 by psutil, so idle + iowait can exceed 100 slightly.
+        self.assertEqual(usage_from_times_percent(linux_times(idle=60.1, iowait=40.0)), 0.0)
+
+    def test_no_elapsed_cpu_time_is_zero_usage(self) -> None:
+        self.assertEqual(usage_from_times_percent(linux_times()), 0.0)
+
+    def test_platform_without_iowait_uses_idle_only(self) -> None:
+        times = BasicCpuTimes(user=20.0, nice=0.0, system=5.0, idle=75.0)
+
+        self.assertEqual(usage_from_times_percent(times), 25.0)
+
+
+class TestCpuTimeBreakdown(unittest.TestCase):
+    def test_reports_user_system_iowait_steal(self) -> None:
+        times = linux_times(user=40.0, system=10.0, iowait=5.5, steal=2.5, idle=42.0)
+
+        self.assertEqual(
+            cpu_time_breakdown(times),
+            {"user_percent": 40.0, "system_percent": 10.0, "iowait_percent": 5.5, "steal_percent": 2.5},
+        )
+
+    def test_kinds_the_platform_lacks_are_none_not_zero(self) -> None:
+        times = BasicCpuTimes(user=20.0, nice=0.0, system=5.0, idle=75.0)
+
+        breakdown = cpu_time_breakdown(times)
+
+        self.assertEqual(breakdown["user_percent"], 20.0)
+        self.assertIsNone(breakdown["iowait_percent"])
+        self.assertIsNone(breakdown["steal_percent"])
+
+
+class TestLoadAverage(unittest.TestCase):
+    @patch("linux_metrics.os.getloadavg", return_value=(1.23456, 0.5, 0.25))
+    def test_reads_1_5_15_minute_load(self, _getloadavg) -> None:
+        self.assertEqual(get_load_average(), {"load_1": 1.23, "load_5": 0.5, "load_15": 0.25})
+
+    @patch("linux_metrics.os.getloadavg", side_effect=OSError("Load averages are unobtainable"))
+    def test_unobtainable_load_is_none(self, _getloadavg) -> None:
+        linux_metrics._warned.clear()
+        with redirect_stdout(io.StringIO()):
+            result = safe_collect("Load average", get_load_average, linux_metrics.LOAD_UNAVAILABLE)
+
+        self.assertEqual(result, {"load_1": None, "load_5": None, "load_15": None})
 
 
 if __name__ == "__main__":

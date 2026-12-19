@@ -8,6 +8,8 @@ Rates (MB/s, IOPS, errors per sample) are computed here, from the change in a cu
 counter between two snapshots, exactly as the agent already does for network throughput.
 """
 
+import os
+
 import psutil
 
 # Problems a collector may hit on an unusual system. Anything else is a real bug and is
@@ -56,3 +58,48 @@ def safe_collect(name: str, collector, unavailable: dict) -> dict:
             _warned.add(name)
             print(f"\n[Agent] {name} unavailable on this system ({type(error).__name__}: {error})")
         return dict(unavailable)
+
+
+# --- CPU ---------------------------------------------------------------------
+
+# CPU time kinds the investigation rules use: user (applications), system (kernel),
+# iowait (idle while waiting for disk) and steal (taken by the hypervisor for other guests).
+CPU_TIME_FIELDS = ("user", "system", "iowait", "steal")
+
+LOAD_UNAVAILABLE = {"load_1": None, "load_5": None, "load_15": None}
+
+
+def clamp_percent(value: float | None) -> float | None:
+    """Keep a percentage within 0-100 (rounding can nudge it just outside); None stays None."""
+    if value is None:
+        return None
+    return min(100.0, max(0.0, value))
+
+
+def usage_from_times_percent(times) -> float:
+    """Overall CPU usage from a psutil.cpu_times_percent() result.
+
+    Busy time is everything except idle and iowait (iowait is idle time spent waiting for
+    disk). This is the formula psutil.cpu_percent() uses on Linux, so usage_percent keeps its
+    meaning; the inputs are rounded to 0.1, so the result can differ from it by about 0.1.
+    """
+    if sum(times) == 0:
+        # No CPU time passed between the two readings; psutil.cpu_percent() reports 0 then.
+        return 0.0
+    idle = times.idle + getattr(times, "iowait", 0.0)
+    return round(clamp_percent(100.0 - idle), 1)
+
+
+def cpu_time_breakdown(times) -> dict[str, float | None]:
+    """user/system/iowait/steal percentages; a kind this platform doesn't report is None."""
+    return {f"{field}_percent": clamp_percent(getattr(times, field, None)) for field in CPU_TIME_FIELDS}
+
+
+def get_load_average() -> dict[str, float]:
+    """Load average over 1, 5 and 15 minutes, from /proc/loadavg.
+
+    On Linux this counts tasks running or waiting to run *and* tasks in uninterruptible
+    sleep (usually waiting for disk), so high load with low CPU usage points to I/O.
+    """
+    load_1, load_5, load_15 = os.getloadavg()  # OSError if the system can't provide it
+    return {"load_1": round(load_1, 2), "load_5": round(load_5, 2), "load_15": round(load_15, 2)}

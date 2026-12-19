@@ -54,6 +54,17 @@ includes the routers. Database setup lives in
 - Every ~6 seconds (1 s CPU measurement + 5 s interval) it prints a report and
   POSTs the snapshot as JSON (`agent/api_client.py`, standard-library `urllib`).
 - Timestamps are UTC, ISO 8601 with offset (`2026-12-18T03:43:42+00:00`).
+- **Investigation metrics** (`agent/linux_metrics.py`) are collected alongside
+  the basics. Each snapshot keeps its raw cumulative counters (internal, never
+  sent), and the next snapshot turns them into rates with `rate_per_second()`;
+  a first sample or a counter reset gives `None`. Each metric is wrapped in
+  `safe_collect()`, so an unsupported metric (WSL, containers) becomes `None`
+  fields with a single warning instead of stopping the snapshot.
+  - **CPU:** one `cpu_times_percent(interval=1)` measurement gives both
+    `usage_percent` (100 − idle − iowait, the same formula as
+    `psutil.cpu_percent`) and the user/system/iowait/steal split, so the agent
+    still waits only 1 s per snapshot. Load average (1/5/15 min) comes from
+    `os.getloadavg()`.
 - Failed sends are reported and skipped; the agent keeps running. There are no
   retries or buffering yet.
 - Not yet decided: authentication.
