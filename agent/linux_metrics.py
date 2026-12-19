@@ -151,3 +151,87 @@ def read_swap_counters(vmstat_path: str = VMSTAT_PATH) -> dict[str, int | None]:
         "swap_in_bytes": pages["pswpin"] * page_size if "pswpin" in pages else None,
         "swap_out_bytes": pages["pswpout"] * page_size if "pswpout" in pages else None,
     }
+
+
+# --- Disk: I/O and inodes ----------------------------------------------------
+
+DISK_IO_UNAVAILABLE = {
+    "device": None,
+    "read_bytes": None,
+    "write_bytes": None,
+    "read_count": None,
+    "write_count": None,
+}
+INODES_UNAVAILABLE = {"inodes_total": None, "inodes_used": None, "inodes_usage_percent": None}
+
+SYS_DEV_BLOCK = "/sys/dev/block"
+
+
+def resolve_block_device(path: str, io_keys, sys_dev_block: str = SYS_DEV_BLOCK) -> str | None:
+    """Kernel name of the block device holding `path`, as used by disk_io_counters(perdisk=True).
+
+    psutil's per-disk keys are the names in /proc/diskstats ("sda1", "nvme0n1p2", "dm-0"),
+    so a name is only returned if it is one of `io_keys`; anything else gives None.
+
+    1. stat(path) gives the device number; /sys/dev/block/MAJOR:MINOR links to the kernel
+       name. This works even when the mount table shows an alias such as /dev/root.
+    2. Otherwise, the device in the mount table, with symlinks resolved
+       (/dev/mapper/vg-root -> /dev/dm-0, /dev/disk/by-uuid/... -> /dev/sda1).
+
+    Filesystems without a real block device (overlay, tmpfs, 9p, btrfs subvolumes with an
+    anonymous device number) match nothing and give None.
+    """
+    st_dev = os.stat(path).st_dev
+    sys_link = os.path.join(sys_dev_block, f"{os.major(st_dev)}:{os.minor(st_dev)}")
+    if os.path.exists(sys_link):
+        name = os.path.basename(os.path.realpath(sys_link))
+        if name in io_keys:
+            return name
+
+    for partition in psutil.disk_partitions(all=False):
+        if partition.mountpoint == path:
+            name = os.path.basename(os.path.realpath(partition.device))
+            if name in io_keys:
+                return name
+    return None
+
+
+def read_disk_io_counters(path: str = "/") -> dict:
+    """Cumulative read/write bytes and operations of the block device holding `path`.
+
+    Only that device is measured: psutil's all-disk total also counts ram*, loop* and
+    stacked devices (a dm-0 on top of sda2 would be counted twice), which would mislead.
+    """
+    per_disk = psutil.disk_io_counters(perdisk=True)
+    if not per_disk:
+        return dict(DISK_IO_UNAVAILABLE)
+    device = resolve_block_device(path, per_disk.keys())
+    if device is None:
+        return dict(DISK_IO_UNAVAILABLE)
+    io = per_disk[device]
+    return {
+        "device": device,
+        "read_bytes": io.read_bytes,
+        "write_bytes": io.write_bytes,
+        "read_count": io.read_count,
+        "write_count": io.write_count,
+    }
+
+
+def get_inode_usage(path: str = "/") -> dict[str, int | float | None]:
+    """Inodes (one per file or directory) on the filesystem holding `path`, like `df -i`.
+
+    A filesystem can run out of inodes while it still has free space. Some filesystems
+    (btrfs, many FUSE and network filesystems) report 0 inodes: that is "not reported",
+    so None, not 0 %.
+    """
+    stats = os.statvfs(path)
+    total = stats.f_files
+    if total <= 0:
+        return dict(INODES_UNAVAILABLE)
+    used = max(0, total - stats.f_ffree)
+    return {
+        "inodes_total": total,
+        "inodes_used": used,
+        "inodes_usage_percent": round(clamp_percent(used / total * 100), 2),
+    }

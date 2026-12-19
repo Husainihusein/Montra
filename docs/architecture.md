@@ -70,6 +70,14 @@ includes the routers. Database setup lives in
     `pswpin`/`pswpout` in `/proc/vmstat` times the real page size, read
     directly because psutil reports 0 when those counters are missing and
     assumes 4 KiB pages.
+  - **Disk:** I/O rates and IOPS are measured for the block device holding
+    `/` only (psutil's all-disk total also counts `ram*`/`loop*` and stacked
+    devices). The device is found via `stat("/")` → `/sys/dev/block/MAJ:MIN`
+    (which handles `/dev/root`), falling back to the mount table's device with
+    symlinks resolved (LVM `/dev/mapper/*` → `dm-N`); the name is accepted only
+    if it is a key of `disk_io_counters(perdisk=True)`, otherwise `None`
+    (e.g. overlay in a container). Inodes come from `os.statvfs` like `df -i`;
+    a filesystem reporting 0 inodes (btrfs) gives `None`.
 - Failed sends are reported and skipped; the agent keeps running. There are no
   retries or buffering yet.
 - Not yet decided: authentication.

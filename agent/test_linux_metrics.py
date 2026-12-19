@@ -18,10 +18,13 @@ import linux_metrics
 from linux_metrics import (
     counter_delta,
     cpu_time_breakdown,
+    get_inode_usage,
     get_load_average,
     get_swap_usage,
     rate_per_second,
+    read_disk_io_counters,
     read_swap_counters,
+    resolve_block_device,
     safe_collect,
     usage_from_times_percent,
 )
@@ -246,6 +249,162 @@ class TestSwapCounters(unittest.TestCase):
             )
 
         self.assertEqual(result, {"swap_in_bytes": None, "swap_out_bytes": None})
+
+
+
+Partition = namedtuple("Partition", "device mountpoint fstype opts")
+DiskIo = namedtuple(
+    "DiskIo",
+    "read_count write_count read_bytes write_bytes read_time write_time "
+    "read_merged_count write_merged_count busy_time",
+)
+StatResult = namedtuple("StatResult", "st_dev")
+StatVfs = namedtuple("StatVfs", "f_files f_ffree f_favail")
+
+
+def disk_io(read_bytes: int = 0, write_bytes: int = 0, reads: int = 0, writes: int = 0) -> DiskIo:
+    return DiskIo(reads, writes, read_bytes, write_bytes, 0, 0, 0, 0, 0)
+
+
+# Keys exactly as psutil.disk_io_counters(perdisk=True) returns them: kernel names from
+# /proc/diskstats, whole disks and partitions alike, plus ram/loop devices.
+IO_KEYS = {"ram0", "loop0", "sda", "sda1", "sda2", "sdd", "nvme0n1", "nvme0n1p2", "dm-0"}
+
+
+class TestResolveBlockDevice(unittest.TestCase):
+    """The resolved name must be one of the per-disk keys, or None."""
+
+    def setUp(self) -> None:
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.root))
+        self.sys_dev_block = os.path.join(self.root, "sys", "dev", "block")
+        os.makedirs(self.sys_dev_block)
+
+    def sysfs_device(self, major: int, minor: int, kernel_name: str) -> None:
+        """Mimic /sys/dev/block/MAJOR:MINOR -> ../../devices/.../<kernel_name>."""
+        target = os.path.join(self.root, "sys", "devices", "virtual", kernel_name)
+        os.makedirs(target)
+        os.symlink(target, os.path.join(self.sys_dev_block, f"{major}:{minor}"))
+
+    def dev_symlink(self, alias: str, kernel_name: str) -> str:
+        """Mimic /dev/mapper/<alias> -> ../<kernel_name>; returns the alias path."""
+        target = os.path.join(self.root, "dev", kernel_name)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        open(target, "w").close()
+        alias_path = os.path.join(self.root, "dev", "mapper", alias)
+        os.makedirs(os.path.dirname(alias_path), exist_ok=True)
+        os.symlink(target, alias_path)
+        return alias_path
+
+    def resolve(self, st_dev: int, partitions: list[Partition], keys=IO_KEYS) -> str | None:
+        with (
+            patch("linux_metrics.os.stat", return_value=StatResult(st_dev)),
+            patch("linux_metrics.psutil.disk_partitions", return_value=partitions),
+        ):
+            return resolve_block_device("/", keys, sys_dev_block=self.sys_dev_block)
+
+    def test_device_number_maps_to_whole_disk_key(self) -> None:
+        # This WSL machine: / is /dev/sdd, device 8:48.
+        self.sysfs_device(8, 48, "sdd")
+
+        self.assertEqual(self.resolve(os.makedev(8, 48), []), "sdd")
+
+    def test_device_number_maps_to_partition_key(self) -> None:
+        self.sysfs_device(259, 2, "nvme0n1p2")
+
+        self.assertEqual(self.resolve(os.makedev(259, 2), []), "nvme0n1p2")
+
+    def test_dev_root_alias_is_resolved_through_sysfs(self) -> None:
+        # The mount table says /dev/root, which is not a disk_io_counters key.
+        self.sysfs_device(8, 2, "sda2")
+        partitions = [Partition("/dev/root", "/", "ext4", "rw")]
+
+        self.assertEqual(self.resolve(os.makedev(8, 2), partitions), "sda2")
+
+    def test_lvm_mapper_symlink_resolves_to_dm_key(self) -> None:
+        # No sysfs link for this device number; the mount table's symlink is followed instead.
+        mapper = self.dev_symlink("vg-root", "dm-0")
+        partitions = [Partition(mapper, "/", "ext4", "rw")]
+
+        self.assertEqual(self.resolve(os.makedev(253, 0), partitions), "dm-0")
+
+    def test_only_the_mount_for_this_path_is_considered(self) -> None:
+        partitions = [Partition("/dev/sda1", "/boot", "ext4", "rw")]
+
+        self.assertIsNone(self.resolve(os.makedev(0, 30), partitions))
+
+    def test_name_that_is_not_a_psutil_key_gives_none(self) -> None:
+        # e.g. overlay in a container: an anonymous device and a pseudo device name.
+        self.sysfs_device(0, 45, "not-a-disk")
+        partitions = [Partition("overlay", "/", "overlay", "rw")]
+
+        self.assertIsNone(self.resolve(os.makedev(0, 45), partitions))
+
+    def test_real_root_device_is_a_real_per_disk_key(self) -> None:
+        # On the machine running the tests: whatever is resolved must be a psutil key.
+        keys = psutil.disk_io_counters(perdisk=True) or {}
+        device = resolve_block_device("/", keys.keys())
+
+        if device is None:
+            self.skipTest("/ has no block device here (e.g. a container)")
+        self.assertIn(device, keys)
+
+
+class TestReadDiskIoCounters(unittest.TestCase):
+    def read(self, per_disk, device: str | None) -> dict:
+        with (
+            patch("linux_metrics.psutil.disk_io_counters", return_value=per_disk) as counters,
+            patch("linux_metrics.resolve_block_device", return_value=device),
+        ):
+            result = read_disk_io_counters("/")
+        counters.assert_called_once_with(perdisk=True)
+        return result
+
+    def test_reads_only_the_root_device(self) -> None:
+        per_disk = {
+            "ram0": disk_io(10**12, 10**12, 10**6, 10**6),
+            "loop0": disk_io(10**9, 0, 10**4, 0),
+            "sdd": disk_io(3_000, 1_000, 30, 10),
+        }
+
+        self.assertEqual(
+            self.read(per_disk, "sdd"),
+            {"device": "sdd", "read_bytes": 3_000, "write_bytes": 1_000, "read_count": 30, "write_count": 10},
+        )
+
+    def test_no_matching_device_gives_none_fields(self) -> None:
+        self.assertEqual(self.read({"sda": disk_io()}, None), linux_metrics.DISK_IO_UNAVAILABLE)
+
+    def test_no_disks_reported_gives_none_fields(self) -> None:
+        for per_disk in ({}, None):
+            with self.subTest(per_disk=per_disk):
+                self.assertEqual(self.read(per_disk, None), linux_metrics.DISK_IO_UNAVAILABLE)
+
+
+class TestInodeUsage(unittest.TestCase):
+    @patch("linux_metrics.os.statvfs", return_value=StatVfs(f_files=1_000, f_ffree=750, f_favail=700))
+    def test_counts_used_inodes_like_df(self, _statvfs) -> None:
+        # df -i uses f_ffree (free for everyone), not f_favail.
+        self.assertEqual(
+            get_inode_usage("/"),
+            {"inodes_total": 1_000, "inodes_used": 250, "inodes_usage_percent": 25.0},
+        )
+
+    @patch("linux_metrics.os.statvfs", return_value=StatVfs(f_files=0, f_ffree=0, f_favail=0))
+    def test_filesystem_without_inodes_gives_none_not_zero(self, _statvfs) -> None:
+        self.assertEqual(get_inode_usage("/"), linux_metrics.INODES_UNAVAILABLE)
+
+    @patch("linux_metrics.os.statvfs", return_value=StatVfs(f_files=1_000, f_ffree=0, f_favail=0))
+    def test_full_inode_table_is_100_percent(self, _statvfs) -> None:
+        self.assertEqual(get_inode_usage("/")["inodes_usage_percent"], 100.0)
+
+    def test_real_root_filesystem_matches_statvfs(self) -> None:
+        usage = get_inode_usage("/")
+
+        if usage["inodes_total"] is None:
+            self.skipTest("this filesystem does not report inodes")
+        self.assertGreater(usage["inodes_total"], 0)
+        self.assertTrue(0 <= usage["inodes_usage_percent"] <= 100)
 
 
 if __name__ == "__main__":

@@ -240,3 +240,53 @@ class TestSwapRates(unittest.TestCase):
 
         self.assertIsNone(second["memory"]["swap_in_mb_s"])
         self.assertIsNone(second["memory"]["swap_out_mb_s"])
+
+
+class TestDiskIoRates(unittest.TestCase):
+    def collect_with_disk_io(self, counters: dict, previous: dict | None = None) -> dict:
+        from unittest.mock import patch
+
+        with patch("system_info.read_disk_io_counters", return_value=counters):
+            return collect_snapshot(previous)
+
+    @staticmethod
+    def io(device, read_bytes, write_bytes, reads, writes) -> dict:
+        return {
+            "device": device,
+            "read_bytes": read_bytes,
+            "write_bytes": write_bytes,
+            "read_count": reads,
+            "write_count": writes,
+        }
+
+    def test_first_snapshot_names_the_device_but_has_no_rates(self) -> None:
+        disk = self.collect_with_disk_io(self.io("sdd", 0, 0, 0, 0))["disk"]
+
+        self.assertEqual(disk["device"], "sdd")
+        for field in ("read_mb_s", "write_mb_s", "read_iops", "write_iops"):
+            self.assertIsNone(disk[field], field)
+
+    def test_rates_and_iops_come_from_counter_growth(self) -> None:
+        first = self.collect_with_disk_io(self.io("sdd", 0, 0, 0, 0))
+        second = self.collect_with_disk_io(self.io("sdd", 12_000_000, 0, 600, 0), previous=first)
+
+        elapsed = second["network"]["elapsed_seconds"]
+        self.assertAlmostEqual(second["disk"]["read_mb_s"], 12.0 / elapsed)
+        self.assertAlmostEqual(second["disk"]["read_iops"], 600 / elapsed)
+        self.assertEqual(second["disk"]["write_mb_s"], 0.0)
+        self.assertEqual(second["disk"]["write_iops"], 0.0)
+
+    def test_device_change_gives_no_rates(self) -> None:
+        first = self.collect_with_disk_io(self.io("sda", 0, 0, 0, 0))
+        second = self.collect_with_disk_io(self.io("sdb", 10**9, 10**9, 10, 10), previous=first)
+
+        self.assertIsNone(second["disk"]["read_mb_s"])
+        self.assertIsNone(second["disk"]["write_iops"])
+
+    def test_unavailable_disk_io_is_none(self) -> None:
+        unavailable = self.io(None, None, None, None, None)
+        first = self.collect_with_disk_io(unavailable)
+        second = self.collect_with_disk_io(unavailable, previous=first)
+
+        for field in ("device", "read_mb_s", "write_mb_s", "read_iops", "write_iops"):
+            self.assertIsNone(second["disk"][field], field)

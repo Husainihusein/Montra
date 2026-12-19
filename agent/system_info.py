@@ -10,14 +10,18 @@ import psutil
 
 from api_client import send_snapshot
 from linux_metrics import (
+    DISK_IO_UNAVAILABLE,
+    INODES_UNAVAILABLE,
     LOAD_UNAVAILABLE,
     SWAP_COUNTERS_UNAVAILABLE,
     SWAP_UNAVAILABLE,
     bytes_to_gb,
     cpu_time_breakdown,
+    get_inode_usage,
     get_load_average,
     get_swap_usage,
     rate_per_second,
+    read_disk_io_counters,
     read_swap_counters,
     safe_collect,
     usage_from_times_percent,
@@ -68,6 +72,7 @@ def get_disk_info(path: str = "/") -> dict[str, float | str]:
         "used_gb": bytes_to_gb(disk.used),
         "free_gb": bytes_to_gb(disk.free),
         "usage_percent": disk.percent,
+        **safe_collect("Inode usage", lambda: get_inode_usage(path), INODES_UNAVAILABLE),
     }
 
 
@@ -111,6 +116,10 @@ def format_optional(value: float | int | None, unit: str = "") -> str:
     return f"{value}{unit}"
 
 
+def format_iops(iops: float | None) -> str:
+    return "N/A" if iops is None else f"{iops:.1f}"
+
+
 def collect_snapshot(previous_snapshot: dict | None = None) -> dict:
     """Collect all metrics into one dictionary. Nothing is printed here.
 
@@ -123,6 +132,9 @@ def collect_snapshot(previous_snapshot: dict | None = None) -> dict:
     disk = get_disk_info("/")
     network = get_network_info()
     swap_counters = safe_collect("Swap activity", read_swap_counters, SWAP_COUNTERS_UNAVAILABLE)
+    disk_io = safe_collect(
+        "Disk I/O", lambda: read_disk_io_counters(disk["path"]), DISK_IO_UNAVAILABLE
+    )
     # Record the time right after reading the cumulative counters so they match.
     current_time = time.monotonic()
     # UTC in ISO 8601 with its offset, e.g. "2026-12-18T03:37:04+00:00", so the backend
@@ -131,7 +143,7 @@ def collect_snapshot(previous_snapshot: dict | None = None) -> dict:
 
     # Raw cumulative counters, kept for the next snapshot's rate calculations.
     # Internal only: api_client.build_payload() removes them before sending.
-    counters = {"network": network, "swap": swap_counters}
+    counters = {"network": network, "swap": swap_counters, "disk_io": disk_io}
 
     # First snapshot: there is no earlier reading to compare against yet, so every rate is None.
     previous_counters: dict = {}
@@ -154,6 +166,24 @@ def collect_snapshot(previous_snapshot: dict | None = None) -> dict:
     )
     memory["swap_out_mb_s"] = calculate_throughput_mb_s(
         swap_counters["swap_out_bytes"], previous_swap.get("swap_out_bytes"), elapsed_seconds
+    )
+
+    previous_io = previous_counters.get("disk_io", {})
+    if previous_io.get("device") != disk_io["device"]:
+        # A different device (or none) last time: its counters can't be compared with these.
+        previous_io = {}
+    disk["device"] = disk_io["device"]
+    disk["read_mb_s"] = calculate_throughput_mb_s(
+        disk_io["read_bytes"], previous_io.get("read_bytes"), elapsed_seconds
+    )
+    disk["write_mb_s"] = calculate_throughput_mb_s(
+        disk_io["write_bytes"], previous_io.get("write_bytes"), elapsed_seconds
+    )
+    disk["read_iops"] = rate_per_second(
+        disk_io["read_count"], previous_io.get("read_count"), elapsed_seconds
+    )
+    disk["write_iops"] = rate_per_second(
+        disk_io["write_count"], previous_io.get("write_count"), elapsed_seconds
     )
 
     return {
@@ -235,6 +265,20 @@ def print_report(snapshot: dict) -> None:
     print(f"  Used:             {disk['used_gb']} GB")
     print(f"  Free:             {disk['free_gb']} GB")
     print(f"  Usage:            {disk['usage_percent']}%")
+    print(
+        f"  Inodes:           {format_optional(disk.get('inodes_used'))} of "
+        f"{format_optional(disk.get('inodes_total'))} "
+        f"({format_optional(disk.get('inodes_usage_percent'), '%')})"
+    )
+    print(f"  Device:           {format_optional(disk.get('device'))}")
+    print(
+        f"  Read / write:     {format_throughput(disk.get('read_mb_s'))} / "
+        f"{format_throughput(disk.get('write_mb_s'))}"
+    )
+    print(
+        f"  IOPS (r / w):     {format_iops(disk.get('read_iops'))} / "
+        f"{format_iops(disk.get('write_iops'))}"
+    )
 
     print("\n[Network]")
     print(f"  Bytes sent:       {network['bytes_sent']:,}")
