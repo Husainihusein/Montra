@@ -7,7 +7,7 @@ import logging
 
 from app.investigations.evidence import EvidenceBundle
 from app.investigations.rules import ALL_RULES
-from app.investigations.rules.common import RuleSpec, unknown_result, window_ref, worst
+from app.investigations.rules.common import RuleSpec, unknown_result, window_ref
 from app.investigations.schemas import (
     CATEGORY_ORDER,
     STATUS_ORDER,
@@ -31,7 +31,15 @@ logger = logging.getLogger(__name__)
 # 1.1.0  memory.swap v2: missing or sparse swap usage gives unknown instead of ok "Swap unused".
 # 1.1.1  Display only: memory.swap shows small swap amounts in MB or KB and keeps 6 decimals
 #        of GB in its observations, so small non-zero usage no longer reads as 0.00 GB.
-ENGINE_VERSION = "1.1.1"
+# 1.2.0  overall_status: unknown now outranks ok, so a mix of ok and unknown health findings
+#        is "unknown" (it was "ok"). No rule changed. Stored investigations keep the
+#        overall_status they were created with.
+ENGINE_VERSION = "1.2.0"
+
+# Precedence for overall_status, most to least decisive. Unknown ranks above ok: a host can
+# only be called healthy when every health check was evaluated and passed. (Rules combining
+# their own sub-results use rules.common.worst, which is unchanged.)
+OVERALL_PRIORITY: tuple[Status, ...] = ("critical", "warning", "info", "unknown", "ok")
 
 
 def select_rules(scope: Scope, rules: tuple[RuleSpec, ...] = ALL_RULES) -> list[RuleSpec]:
@@ -83,11 +91,16 @@ def status_counts(findings: list[Finding]) -> StatusCounts:
 
 
 def overall_status(findings: list[Finding]) -> Status:
-    """The host's overall health: the worst status among the health findings.
+    """The host's overall health, combining the health findings:
 
-    - The evidence-coverage finding describes the data, not the host, so it is excluded.
-    - Unknown findings never count as healthy: if no health finding could be evaluated, the
-      overall status is "unknown". If some are ok and others unknown, the result is "ok",
-      and status_counts keeps the unknown count visible alongside it.
+    - critical, warning or info if any health finding has it (the most severe wins);
+    - otherwise unknown if any health finding is unknown;
+    - ok only when every health finding is ok;
+    - unknown when there are no health findings at all.
+
+    The evidence-coverage finding describes the data, not the host, so it is excluded.
     """
-    return worst(f.status for f in findings if f.category != "evidence")
+    statuses = [f.status for f in findings if f.category != "evidence"]
+    if not statuses:
+        return "unknown"
+    return min(statuses, key=OVERALL_PRIORITY.index)

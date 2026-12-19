@@ -260,3 +260,46 @@ def test_list_returns_summaries_newest_first(db_session: MagicMock) -> None:
 @pytest.mark.parametrize("limit", [0, 101])
 def test_list_rejects_invalid_limit(limit) -> None:
     assert client.get(URL, params={"limit": limit}).status_code == 422
+
+
+# --- Engine 1.2.0: overall status, and older stored investigations ----------------------
+
+
+def test_new_investigation_stores_unknown_for_mixed_ok_and_unknown(db_session: MagicMock) -> None:
+    # An old agent: CPU, memory and disk usage are judged ok; newer metrics are missing.
+    prepare(db_session, [make_sample(i, old_agent=True) for i in range(150)])
+
+    body = post().json()
+    record = db_session.add.call_args.args[0]
+
+    assert body["engine_version"] == ENGINE_VERSION == "1.2.0"
+    assert body["status_counts"]["ok"] >= 3 and body["status_counts"]["unknown"] >= 8
+    assert body["overall_status"] == "unknown"
+    assert (record.overall_status, record.engine_version) == ("unknown", "1.2.0")
+
+
+def test_new_all_ok_investigation_stores_ok(db_session: MagicMock) -> None:
+    prepare(db_session, make_samples(150))
+
+    body = post().json()
+
+    assert body["status_counts"]["unknown"] == 0
+    assert body["overall_status"] == "ok"
+
+
+def test_older_stored_investigation_keeps_its_stored_overall_status(db_session: MagicMock) -> None:
+    """Records are served as stored: an engine 1.1.1 result of "ok" alongside unknown findings
+    is not recomputed (or rewritten) under the 1.2.0 rule."""
+    prepare(db_session, [make_sample(i, old_agent=True) for i in range(150)])
+    post()
+    record = db_session.add.call_args.args[0]
+    record.engine_version, record.overall_status = "1.1.1", "ok"
+    db_session.scalars.return_value.first.return_value = record
+    db_session.reset_mock(return_value=False, side_effect=False)
+
+    body = client.get(f"{URL}/7").json()
+
+    assert (body["engine_version"], body["overall_status"]) == ("1.1.1", "ok")
+    assert body["status_counts"]["unknown"] >= 8
+    db_session.add.assert_not_called()
+    db_session.commit.assert_not_called()

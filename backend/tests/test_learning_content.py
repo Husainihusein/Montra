@@ -271,3 +271,15 @@ def test_swap_unknown_lists_exactly_the_rule_conditions() -> None:
 def test_no_lesson_states_a_bare_above_for_the_swap_activity_threshold() -> None:
     for key in ("swap", "linux-memory"):
         assert "above 0.1 MB/s" not in lesson_text(key).replace("at or above 0.1 MB/s", "")
+
+
+def test_reading_findings_describes_the_engine_overall_status_rule() -> None:
+    """Engine 1.2.0: critical > warning > info > unknown > ok, evidence excluded."""
+    from app.investigations import engine
+
+    assert engine.OVERALL_PRIORITY == ("critical", "warning", "info", "unknown", "ok")
+    text = lesson_text("reading-findings")
+    assert "Otherwise it is unknown if any health check could not be evaluated" in text
+    assert "It is ok only when every health finding is ok" in text
+    assert "the evidence coverage finding describes the data rather than the host" in text.lower()
+    assert "worst status among the health findings" not in text

@@ -43,10 +43,12 @@ READING_FINDINGS = Lesson(
         "Rules are deterministic: the same stored samples always produce the same findings. Each "
         "investigation records the engine version, each finding records its rule version, and the "
         "limits that were used are stored with the evidence summary.",
-        "The overall status is the worst status among the health findings. The evidence coverage "
-        "finding describes the data rather than the host, so it does not count. If no health check "
-        "could be evaluated, the overall status is unknown, and the number of unknown findings is "
-        "always shown next to it.",
+        "The overall status combines the health findings. It is critical, warning or info if any "
+        "health finding is (the most severe wins). Otherwise it is unknown if any health check "
+        "could not be evaluated, because a host can only be called healthy when every check was "
+        "evaluated and passed. It is ok only when every health finding is ok. The evidence "
+        "coverage finding describes the data rather than the host, so it does not count. The "
+        "number of unknown findings is always shown next to the overall status.",
     ],
     commands=[
         Command(

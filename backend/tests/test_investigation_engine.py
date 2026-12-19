@@ -97,30 +97,77 @@ def test_all_health_findings_unknown_gives_unknown() -> None:
     assert engine.overall_status([finding("unknown"), finding("unknown", "disk"), finding("ok", "evidence")]) == "unknown"
 
 
-def test_some_ok_some_unknown_gives_ok_with_unknowns_counted() -> None:
+def test_mixed_ok_and_unknown_gives_unknown() -> None:
+    """Engine 1.2.0: a host is only ok when every health check was evaluated and passed."""
     findings = [finding("ok"), finding("unknown", "disk"), finding("unknown", "network")]
 
-    assert engine.overall_status(findings) == "ok"
+    assert engine.overall_status(findings) == "unknown"
     assert engine.status_counts(findings).unknown == 2
+
+
+def test_a_single_unknown_among_many_ok_gives_unknown() -> None:
+    findings = [finding("ok", category) for category in ("cpu", "memory", "disk", "network") for _ in range(5)]
+
+    assert engine.overall_status([*findings, finding("unknown", "disk")]) == "unknown"
 
 
 def test_evidence_warning_does_not_make_the_host_unhealthy() -> None:
     assert engine.overall_status([finding("ok"), finding("warning", "evidence")]) == "ok"
 
 
+def test_evidence_finding_alone_gives_unknown() -> None:
+    assert engine.overall_status([finding("ok", "evidence")]) == "unknown"
+
+
+def test_no_findings_gives_unknown() -> None:
+    assert engine.overall_status([]) == "unknown"
+
+
 @pytest.mark.parametrize(
     ("statuses", "expected"),
-    [(["ok", "info"], "info"), (["info", "warning", "unknown"], "warning"), (["critical", "ok"], "critical")],
+    [
+        # Only all-ok gives ok.
+        (["ok"], "ok"),
+        (["ok", "ok", "ok"], "ok"),
+        # Without critical, warning or info, any unknown gives unknown.
+        (["unknown"], "unknown"),
+        (["unknown", "ok"], "unknown"),
+        (["ok", "unknown", "ok"], "unknown"),
+        # critical > warning > info > unknown.
+        (["ok", "info"], "info"),
+        (["info", "unknown", "ok"], "info"),
+        (["unknown", "warning"], "warning"),
+        (["info", "warning", "unknown"], "warning"),
+        (["critical", "ok"], "critical"),
+        (["unknown", "info", "warning", "critical", "ok"], "critical"),
+    ],
 )
-def test_overall_is_the_worst_known_health_status(statuses, expected) -> None:
+def test_overall_priority(statuses, expected) -> None:
     assert engine.overall_status([finding(s) for s in statuses]) == expected
+    # Order of findings never matters.
+    assert engine.overall_status([finding(s) for s in reversed(statuses)]) == expected
+
+
+def test_overall_priority_is_critical_warning_info_unknown_ok() -> None:
+    assert engine.OVERALL_PRIORITY == ("critical", "warning", "info", "unknown", "ok")
+
+
+def test_rules_keep_their_own_worst_helper() -> None:
+    """Rules combining sub-results (network.errors) still use worst(), unchanged by 1.2.0."""
+    from app.investigations.rules.common import worst
+
+    assert worst(["ok", "unknown"]) == "ok"
+    assert worst(["unknown"]) == "unknown"
 
 
 def test_old_agent_data_gives_ok_with_many_unknowns() -> None:
     findings = engine.run_rules(make_evidence([make_sample(i, old_agent=True) for i in range(150)]))
 
     counts = engine.status_counts(findings)
-    assert engine.overall_status(findings) == "ok"  # CPU, memory and disk usage still judged
+    # CPU, memory and disk usage are still judged ok, but 8+ checks could not be evaluated, so
+    # the host cannot be called healthy (engine 1.2.0; it was "ok" before).
+    assert engine.overall_status(findings) == "unknown"
+    assert counts.ok >= 3
     assert counts.unknown >= 8
 
 
@@ -169,9 +216,10 @@ def test_stressed_host_findings() -> None:
 
 def test_engine_and_rule_versions() -> None:
     """1.0.1 changed wording only; 1.1.0 changed memory.swap's behaviour (v2); 1.1.1 changed
-    how memory.swap displays small amounts. No other rule changed."""
+    how memory.swap displays small amounts; 1.2.0 changed overall_status only. No other rule
+    changed."""
     versions = {rule.rule_id: rule.version for rule in ALL_RULES}
 
-    assert engine.ENGINE_VERSION == "1.1.1"
+    assert engine.ENGINE_VERSION == "1.2.0"
     assert versions.pop("memory.swap") == 2
     assert set(versions.values()) == {1}

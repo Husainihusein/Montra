@@ -146,10 +146,14 @@ POST /api/v1/investigations
   the last sample).
 - **Unknown is never healthy.** A metric needs at least 10 values covering at
   least 50 % of the expected samples; otherwise its rule is `unknown`, with
-  the exact reason in its reasoning. `overall_status` is the worst status of
-  the health findings (the evidence-coverage finding is excluded); it is
-  `unknown` when none could be evaluated, and `status_counts` always shows how
-  many findings were unknown.
+  the exact reason in its reasoning. `overall_status` combines the health
+  findings (the evidence-coverage finding is excluded) with the priority
+  `critical` > `warning` > `info` > `unknown` > `ok`: any unknown health
+  finding without a critical, warning or info one makes it `unknown`, only
+  all-ok gives `ok`, and no health findings gives `unknown` (engine 1.2.0;
+  earlier engines reported `ok` for a mix of ok and unknown, and stored
+  investigations keep the value they were created with). `status_counts`
+  always shows how many findings were unknown.
 - **Statuses:** `critical` > `warning` > `info` (notable, not a problem) >
   `ok`, plus `unknown`.
 - **Rules (v1):** evidence coverage; CPU utilisation, load per logical CPU,
