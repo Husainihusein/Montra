@@ -21,11 +21,14 @@ from linux_metrics import (
     get_inode_usage,
     get_load_average,
     get_swap_usage,
+    interface_error_deltas,
     rate_per_second,
     read_disk_io_counters,
+    read_interface_counters,
     read_swap_counters,
     resolve_block_device,
     safe_collect,
+    select_interfaces,
     usage_from_times_percent,
 )
 
@@ -405,6 +408,91 @@ class TestInodeUsage(unittest.TestCase):
             self.skipTest("this filesystem does not report inodes")
         self.assertGreater(usage["inodes_total"], 0)
         self.assertTrue(0 <= usage["inodes_usage_percent"] <= 100)
+
+
+
+NicIo = namedtuple(
+    "NicIo",
+    "bytes_sent bytes_recv packets_sent packets_recv errin errout dropin dropout",
+)
+
+
+def nic(errin: int = 0, errout: int = 0, dropin: int = 0, dropout: int = 0) -> NicIo:
+    return NicIo(0, 0, 0, 0, errin, errout, dropin, dropout)
+
+
+class TestSelectInterfaces(unittest.TestCase):
+    def test_skips_loopback_and_container_veths(self) -> None:
+        self.assertEqual(select_interfaces(["lo", "eth0", "veth1a2b", "docker0"]), ["eth0", "docker0"])
+
+    def test_physical_interfaces_come_before_bridges(self) -> None:
+        names = ["br-0a", "br-0b", "docker0", "wlan0", "ens3"]
+
+        self.assertEqual(select_interfaces(names), ["ens3", "wlan0", "br-0a", "br-0b", "docker0"])
+
+    def test_caps_the_list_without_dropping_physical_interfaces(self) -> None:
+        names = [f"br-{i:02d}" for i in range(40)] + ["eth0"]
+
+        selected = select_interfaces(names)
+
+        self.assertEqual(len(selected), linux_metrics.MAX_INTERFACES)
+        self.assertEqual(selected[0], "eth0")
+
+
+class TestInterfaceCounters(unittest.TestCase):
+    @patch(
+        "linux_metrics.psutil.net_io_counters",
+        return_value={"lo": nic(), "eth0": nic(1, 2, 3, 4), "veth9": nic(9, 9, 9, 9)},
+    )
+    def test_reads_error_and_drop_counters(self, counters) -> None:
+        self.assertEqual(
+            read_interface_counters(),
+            {"interfaces": {"eth0": {"errin": 1, "errout": 2, "dropin": 3, "dropout": 4}}},
+        )
+        counters.assert_called_once_with(pernic=True)
+
+    @patch("linux_metrics.psutil.net_io_counters", side_effect=OSError("no /proc/net/dev"))
+    def test_unreadable_counters_give_none(self, _counters) -> None:
+        linux_metrics._warned.clear()
+        with redirect_stdout(io.StringIO()):
+            result = safe_collect("Network", read_interface_counters, linux_metrics.INTERFACES_UNAVAILABLE)
+
+        self.assertEqual(result, {"interfaces": None})
+
+
+class TestInterfaceErrorDeltas(unittest.TestCase):
+    ETH0_BEFORE = {"eth0": {"errin": 10, "errout": 0, "dropin": 100, "dropout": 5}}
+
+    def test_reports_growth_since_previous_snapshot(self) -> None:
+        now = {"eth0": {"errin": 12, "errout": 0, "dropin": 130, "dropout": 5}}
+
+        self.assertEqual(
+            interface_error_deltas(now, self.ETH0_BEFORE),
+            [{"name": "eth0", "errors_in": 2, "errors_out": 0, "drops_in": 30, "drops_out": 0}],
+        )
+
+    def test_first_snapshot_lists_interfaces_with_unknown_counts(self) -> None:
+        self.assertEqual(
+            interface_error_deltas(self.ETH0_BEFORE, None),
+            [{"name": "eth0", "errors_in": None, "errors_out": None, "drops_in": None, "drops_out": None}],
+        )
+
+    def test_new_interface_has_unknown_counts(self) -> None:
+        now = {**self.ETH0_BEFORE, "wlan0": {"errin": 0, "errout": 0, "dropin": 0, "dropout": 0}}
+
+        deltas = {d["name"]: d for d in interface_error_deltas(now, self.ETH0_BEFORE)}
+
+        self.assertEqual(deltas["eth0"]["drops_in"], 0)
+        self.assertIsNone(deltas["wlan0"]["drops_in"])
+
+    def test_counter_reset_is_unknown(self) -> None:
+        now = {"eth0": {"errin": 0, "errout": 0, "dropin": 0, "dropout": 0}}
+
+        self.assertIsNone(interface_error_deltas(now, self.ETH0_BEFORE)[0]["drops_in"])
+
+    def test_unavailable_counters_give_none_and_no_interfaces_give_empty_list(self) -> None:
+        self.assertIsNone(interface_error_deltas(None, self.ETH0_BEFORE))
+        self.assertEqual(interface_error_deltas({}, None), [])
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ from api_client import send_snapshot
 from linux_metrics import (
     DISK_IO_UNAVAILABLE,
     INODES_UNAVAILABLE,
+    INTERFACES_UNAVAILABLE,
     LOAD_UNAVAILABLE,
     SWAP_COUNTERS_UNAVAILABLE,
     SWAP_UNAVAILABLE,
@@ -20,8 +21,10 @@ from linux_metrics import (
     get_inode_usage,
     get_load_average,
     get_swap_usage,
+    interface_error_deltas,
     rate_per_second,
     read_disk_io_counters,
+    read_interface_counters,
     read_swap_counters,
     safe_collect,
     usage_from_times_percent,
@@ -131,6 +134,9 @@ def collect_snapshot(previous_snapshot: dict | None = None) -> dict:
     memory = get_memory_info()
     disk = get_disk_info("/")
     network = get_network_info()
+    interface_counters = safe_collect(
+        "Network interface errors", read_interface_counters, INTERFACES_UNAVAILABLE
+    )["interfaces"]
     swap_counters = safe_collect("Swap activity", read_swap_counters, SWAP_COUNTERS_UNAVAILABLE)
     disk_io = safe_collect(
         "Disk I/O", lambda: read_disk_io_counters(disk["path"]), DISK_IO_UNAVAILABLE
@@ -143,7 +149,12 @@ def collect_snapshot(previous_snapshot: dict | None = None) -> dict:
 
     # Raw cumulative counters, kept for the next snapshot's rate calculations.
     # Internal only: api_client.build_payload() removes them before sending.
-    counters = {"network": network, "swap": swap_counters, "disk_io": disk_io}
+    counters = {
+        "network": network,
+        "swap": swap_counters,
+        "disk_io": disk_io,
+        "interfaces": interface_counters,
+    }
 
     # First snapshot: there is no earlier reading to compare against yet, so every rate is None.
     previous_counters: dict = {}
@@ -202,6 +213,10 @@ def collect_snapshot(previous_snapshot: dict | None = None) -> dict:
             "elapsed_seconds": elapsed_seconds,
             "upload_mb_s": upload_mb_s,
             "download_mb_s": download_mb_s,
+            # Errors/drops per interface during this sample; None if unavailable.
+            "interfaces": interface_error_deltas(
+                interface_counters, previous_counters.get("interfaces")
+            ),
         },
     }
 
@@ -285,6 +300,17 @@ def print_report(snapshot: dict) -> None:
     print(f"  Bytes received:   {network['bytes_received']:,}")
     print(f"  Upload:           {upload_text}")
     print(f"  Download:         {download_text}")
+    interfaces = network.get("interfaces")
+    if interfaces is None:
+        print("  Interfaces:       N/A")
+    for interface in interfaces or []:
+        print(
+            f"  {interface['name'] + ':':<17} "
+            f"errors in/out {format_optional(interface['errors_in'])}/"
+            f"{format_optional(interface['errors_out'])}, "
+            f"drops in/out {format_optional(interface['drops_in'])}/"
+            f"{format_optional(interface['drops_out'])}"
+        )
 
 
 def run_monitoring_loop() -> None:

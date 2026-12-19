@@ -78,6 +78,11 @@ includes the routers. Database setup lives in
     if it is a key of `disk_io_counters(perdisk=True)`, otherwise `None`
     (e.g. overlay in a container). Inodes come from `os.statvfs` like `df -i`;
     a filesystem reporting 0 inodes (btrfs) gives `None`.
+  - **Network:** errors and drops per interface during each sample, from
+    `net_io_counters(pernic=True)`. `lo` and `veth*` (container ends) are
+    skipped; physical-looking interfaces are listed before bridges, capped
+    at 16. An interface's first sample (or a counter reset) has `None`
+    counts. Existing total throughput is unchanged.
 - Failed sends are reported and skipped; the agent keeps running. There are no
   retries or buffering yet.
 - Not yet decided: authentication.

@@ -235,3 +235,71 @@ def get_inode_usage(path: str = "/") -> dict[str, int | float | None]:
         "inodes_used": used,
         "inodes_usage_percent": round(clamp_percent(used / total * 100), 2),
     }
+
+
+# --- Network: per-interface errors and drops ----------------------------------
+
+INTERFACES_UNAVAILABLE = {"interfaces": None}
+
+# The backend accepts up to 32; the agent sends at most 16 to keep each snapshot small.
+MAX_INTERFACES = 16
+
+# Loopback never has meaningful errors. veth* are the host ends of container links; their
+# problems also show on the bridge they belong to, and a busy Docker host has dozens.
+SKIPPED_INTERFACE_PREFIXES = ("veth",)
+SKIPPED_INTERFACES = {"lo"}
+
+# Software bridges and overlays: kept, but listed after physical-looking interfaces so the
+# cap never pushes out eth0 / ens3 / wlan0 on a host with many bridges.
+VIRTUAL_INTERFACE_PREFIXES = ("br-", "docker", "virbr", "cni", "flannel", "cali", "vxlan")
+
+
+def select_interfaces(names) -> list[str]:
+    """Interfaces worth reporting, physical-looking ones first, at most MAX_INTERFACES."""
+    candidates = [
+        name
+        for name in names
+        if name not in SKIPPED_INTERFACES and not name.startswith(SKIPPED_INTERFACE_PREFIXES)
+    ]
+    candidates.sort(key=lambda name: (name.startswith(VIRTUAL_INTERFACE_PREFIXES), name))
+    return candidates[:MAX_INTERFACES]
+
+
+def read_interface_counters() -> dict[str, dict[str, dict[str, int]]]:
+    """Cumulative error and drop counters per selected interface, since boot."""
+    per_nic = psutil.net_io_counters(pernic=True)
+    return {
+        "interfaces": {
+            name: {
+                "errin": per_nic[name].errin,
+                "errout": per_nic[name].errout,
+                "dropin": per_nic[name].dropin,
+                "dropout": per_nic[name].dropout,
+            }
+            for name in select_interfaces(per_nic)
+        }
+    }
+
+
+def interface_error_deltas(current: dict | None, previous: dict | None) -> list[dict] | None:
+    """Errors and drops per interface since the previous snapshot.
+
+    None if the counters are unavailable. On the first snapshot, or for an interface that
+    just appeared, the interface is listed with None counts: present, but no interval yet.
+    """
+    if current is None:
+        return None
+    previous = previous or {}
+    deltas = []
+    for name, now in current.items():
+        before = previous.get(name, {})
+        deltas.append(
+            {
+                "name": name,
+                "errors_in": counter_delta(now["errin"], before.get("errin")),
+                "errors_out": counter_delta(now["errout"], before.get("errout")),
+                "drops_in": counter_delta(now["dropin"], before.get("dropin")),
+                "drops_out": counter_delta(now["dropout"], before.get("dropout")),
+            }
+        )
+    return deltas

@@ -290,3 +290,32 @@ class TestDiskIoRates(unittest.TestCase):
 
         for field in ("device", "read_mb_s", "write_mb_s", "read_iops", "write_iops"):
             self.assertIsNone(second["disk"][field], field)
+
+
+class TestInterfaceErrors(unittest.TestCase):
+    def test_snapshot_reports_interface_errors_between_samples(self) -> None:
+        from unittest.mock import patch
+
+        def counters(dropin: int) -> dict:
+            return {"interfaces": {"eth0": {"errin": 0, "errout": 0, "dropin": dropin, "dropout": 0}}}
+
+        with patch("system_info.read_interface_counters", return_value=counters(100)):
+            first = collect_snapshot()
+        with patch("system_info.read_interface_counters", return_value=counters(103)):
+            second = collect_snapshot(first)
+
+        self.assertIsNone(first["network"]["interfaces"][0]["drops_in"])
+        self.assertEqual(
+            second["network"]["interfaces"],
+            [{"name": "eth0", "errors_in": 0, "errors_out": 0, "drops_in": 3, "drops_out": 0}],
+        )
+
+    def test_report_shows_unavailable_interfaces_as_na(self) -> None:
+        snapshot = collect_snapshot()
+        snapshot["network"]["interfaces"] = None
+
+        output = io.StringIO()
+        with redirect_stdout(output):
+            print_report(snapshot)
+
+        self.assertIn("Interfaces:       N/A", output.getvalue())
