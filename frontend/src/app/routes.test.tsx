@@ -94,3 +94,14 @@ describe("App routes", () => {
     expect(await screen.findByRole("group", { name: "Dashboard controls" })).toBeInTheDocument()
   })
 })
+
+describe("Dashboard host name", () => {
+  it("is shown once, in the host summary, not repeated in the toolbar", async () => {
+    renderAt("/")
+    await screen.findByRole("meter", { name: "CPU usage" })
+
+    const controls = screen.getByRole("group", { name: "Dashboard controls" })
+    expect(within(controls).queryByText(makeSnapshot().system.hostname)).not.toBeInTheDocument()
+    expect(screen.getAllByText(makeSnapshot().system.hostname)).toHaveLength(1)
+  })
+})

@@ -1,5 +1,3 @@
-import { Server } from "lucide-react"
-
 import {
   Select,
   SelectContent,
@@ -14,7 +12,6 @@ import { cn } from "@/lib/utils"
 export type ConnectionState = "live" | "paused" | "offline" | "connecting" | "waiting"
 
 interface DashboardToolbarProps {
-  hostname?: string
   limit: number
   onLimitChange: (limit: number) => void
   refreshInterval: RefreshInterval
@@ -22,10 +19,10 @@ interface DashboardToolbarProps {
   connection: ConnectionState
 }
 
-/** Dashboard controls: host on the left; time range, refresh and connection on the right.
- * These only affect the dashboard, so they live on its page rather than in the app header. */
+/** Dashboard controls: time range, refresh and connection. They only affect the dashboard, so
+ * they live on its page rather than in the app header. The host is not repeated here: the host
+ * summary directly below already names it. */
 export function DashboardToolbar({
-  hostname,
   limit,
   onLimitChange,
   refreshInterval,
@@ -34,13 +31,6 @@ export function DashboardToolbar({
 }: DashboardToolbarProps) {
   return (
     <div role="group" aria-label="Dashboard controls" className="flex min-h-8 flex-wrap items-center gap-2">
-      {hostname && (
-        <span className="inline-flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground">
-          <Server aria-hidden className="size-3.5 shrink-0" />
-          <span className="truncate">{hostname}</span>
-        </span>
-      )}
-
       <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
         <Select value={String(limit)} onValueChange={(value) => onLimitChange(Number(value))}>
           <SelectTrigger size="sm" aria-label="Time range" className="w-auto gap-2 text-xs">

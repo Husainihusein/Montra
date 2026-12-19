@@ -109,7 +109,6 @@ export function Dashboard() {
   return (
     <main className="mx-auto flex max-w-[1600px] flex-col gap-3 px-4 py-4 sm:px-6">
       <DashboardToolbar
-        hostname={hostname}
         limit={limit}
         onLimitChange={setLimit}
         refreshInterval={refreshInterval}

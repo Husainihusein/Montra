@@ -21,7 +21,7 @@ npm run build       # production build into dist/
 | `src/hooks/use-thresholds.ts` | Health thresholds from `GET /api/v1/thresholds`: fetched once; retried every 10 s while failing |
 | `src/lib/` | Formatting, status helpers (threshold values come from the backend), chart data with gap detection, the shared `QueryClient` |
 | `src/app/` | React Router routes (`routes.tsx`: `/`, `/investigations`, `/investigations/:id`, `/learn`, `/learn/:key`, not found), `AppShell` (header navigation and theme), placeholders for pages still to be built |
-| `src/components/dashboard/` | `Dashboard`, `DashboardToolbar` (host, time range, refresh interval, connection status), `Panel`, `StatTile`, `TimeSeriesChart`, `HostSummary`, `RecentSamplesTable`, loading/empty/unreachable states |
+| `src/components/dashboard/` | `Dashboard`, `DashboardToolbar` (time range, refresh interval, connection status), `Panel`, `StatTile`, `TimeSeriesChart`, `HostSummary`, `RecentSamplesTable`, loading/empty/unreachable states |
 | `src/components/theme/` | `ThemeProvider`, `useTheme`, `ThemeToggle` |
 | `src/components/ui/` | shadcn/ui components (generated; edit with care) |
 | `src/index.css` | Tailwind setup and all theme tokens |
