@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { render, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 
 import { Dashboard } from "@/components/dashboard/dashboard"
 import { ThemeProvider } from "@/components/theme/theme-provider"
 import { mockChartSize, pathCoordinates, pathPieces } from "@/test/chart"
-import { jsonResponse, makeSnapshot, reportedTimeline } from "@/test/fixtures"
+import { jsonResponse, makeSnapshot, makeThresholds, reportedTimeline } from "@/test/fixtures"
 
 function renderDashboard() {
   // No retries, so error states appear immediately in tests.
@@ -20,16 +21,20 @@ function renderDashboard() {
 }
 
 /** Answer each API path the way the backend would. */
-function mockApi(routes: { latest: () => Response; history?: () => Response }) {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      if (url.startsWith("/api/v1/metrics/latest")) return routes.latest()
-      if (url.startsWith("/api/v1/metrics/history")) return (routes.history ?? (() => jsonResponse([])))()
-      throw new Error(`Unexpected request: ${url}`)
-    }),
-  )
+function mockApi(routes: {
+  latest: () => Response
+  history?: () => Response
+  thresholds?: () => Response
+}) {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url.startsWith("/api/v1/metrics/latest")) return routes.latest()
+    if (url.startsWith("/api/v1/metrics/history")) return (routes.history ?? (() => jsonResponse([])))()
+    if (url === "/api/v1/thresholds") return (routes.thresholds ?? (() => jsonResponse(makeThresholds())))()
+    throw new Error(`Unexpected request: ${url}`)
+  })
+  vi.stubGlobal("fetch", fetchMock)
+  return fetchMock
 }
 
 describe("Dashboard", () => {
@@ -103,4 +108,45 @@ describe("Dashboard", () => {
 
     expect(await screen.findByRole("region", { name: "Network throughput (KB/s)" })).toBeInTheDocument()
   })
+
+  it("labels statuses with the thresholds the backend returns", async () => {
+    // CPU is 7.5%: Normal with the default limits, Warning with a 5% warning limit.
+    const thresholds = { ...makeThresholds(), cpu: { warning: 5, critical: 50 } }
+    mockApi({ latest: () => jsonResponse(makeSnapshot()), thresholds: () => jsonResponse(thresholds) })
+
+    renderDashboard()
+
+    expect(await screen.findByText("Warning")).toBeInTheDocument()
+    expect(screen.getAllByText("Normal")).toHaveLength(2) // memory and disk
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+  })
+
+  it("shows metrics without statuses and an error when thresholds fail, then recovers on retry", async () => {
+    let thresholdsAvailable = false
+    const fetchMock = mockApi({
+      latest: () => jsonResponse(makeSnapshot()),
+      thresholds: () =>
+        thresholdsAvailable
+          ? jsonResponse(makeThresholds())
+          : jsonResponse({ detail: "Internal Server Error" }, 500),
+    })
+
+    renderDashboard()
+
+    // Not stuck on the skeleton: the metrics render, with an explanation instead of statuses.
+    const alert = await screen.findByRole("alert")
+    expect(alert).toHaveTextContent("Health thresholds unavailable")
+    expect(alert).toHaveTextContent("Internal Server Error")
+    expect(screen.getByRole("meter", { name: "CPU usage" })).toHaveAttribute("aria-valuenow", "8")
+    expect(screen.queryByText("Normal")).not.toBeInTheDocument()
+
+    thresholdsAvailable = true
+    await userEvent.click(within(alert).getByRole("button", { name: "Retry now" }))
+
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument())
+    expect(screen.getAllByText("Normal")).toHaveLength(3)
+    const thresholdCalls = fetchMock.mock.calls.filter(([url]) => url === "/api/v1/thresholds")
+    expect(thresholdCalls).toHaveLength(2)
+  })
+
 })

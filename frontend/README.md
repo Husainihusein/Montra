@@ -16,9 +16,10 @@ npm run build       # production build into dist/
 
 | Path | Purpose |
 |------|---------|
-| `src/api/` | `types.ts` mirrors the backend response model; `client.ts` wraps `fetch` (`ApiError` / `NetworkError`); `metrics.ts` has one function per endpoint |
+| `src/api/` | `types.ts` mirrors the backend response model; `client.ts` wraps `fetch` (`ApiError` / `NetworkError`); `metrics.ts` and `thresholds.ts` have one function per endpoint |
 | `src/hooks/use-metrics.ts` | TanStack Query hooks: default host, latest snapshot, history (polling) |
-| `src/lib/` | Formatting, health thresholds, chart data with gap detection, the shared `QueryClient` |
+| `src/hooks/use-thresholds.ts` | Health thresholds from `GET /api/v1/thresholds`: fetched once; retried every 10 s while failing |
+| `src/lib/` | Formatting, status helpers (threshold values come from the backend), chart data with gap detection, the shared `QueryClient` |
 | `src/components/dashboard/` | `Dashboard`, `Panel`, `StatTile`, `TimeSeriesChart`, `HostSummary`, `RecentSamplesTable`, loading/empty/unreachable states |
 | `src/components/layout/` | `AppHeader`: time range, refresh interval, connection status, theme |
 | `src/components/theme/` | `ThemeProvider`, `useTheme`, `ThemeToggle` |

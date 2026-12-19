@@ -1,13 +1,18 @@
 import { ArrowDown, ArrowUp, Cpu, HardDrive, MemoryStick, Network } from "lucide-react"
-import { useMemo, useState } from "react"
+import { useMemo, useState, type ReactNode } from "react"
 
 import { NetworkError, isNotFound } from "@/api/client"
-import type { MetricSnapshot } from "@/api/types"
+import type { MetricSnapshot, Thresholds } from "@/api/types"
 import { HostSummary } from "@/components/dashboard/host-summary"
 import { Panel } from "@/components/dashboard/panel"
 import { RecentSamplesTable } from "@/components/dashboard/recent-samples-table"
 import { StatTile } from "@/components/dashboard/stat-tile"
-import { BackendUnreachable, DashboardSkeleton, EmptyState } from "@/components/dashboard/states"
+import {
+  BackendUnreachable,
+  DashboardSkeleton,
+  EmptyState,
+  ThresholdsUnavailable,
+} from "@/components/dashboard/states"
 import { TimeSeriesChart, type ChartSeries } from "@/components/dashboard/time-series-chart"
 import { AppHeader, type ConnectionState } from "@/components/layout/app-header"
 import {
@@ -17,6 +22,7 @@ import {
   type RefreshInterval,
 } from "@/hooks/use-metrics"
 import { useNow } from "@/hooks/use-now"
+import { useThresholds } from "@/hooks/use-thresholds"
 import { TIME_RANGES } from "@/lib/dashboard-options"
 import {
   formatBytes,
@@ -51,6 +57,7 @@ export function Dashboard() {
   const hostname = defaultHost.data
   const latest = useLatestSnapshot(hostname, refreshInterval)
   const history = useMetricHistory(hostname, limit, refreshInterval)
+  const thresholds = useThresholds()
 
   // Charts show the selected window (limit x the agent's interval), not every returned sample.
   const points = useMemo(() => toChartPoints(history.data ?? [], limit), [history.data, limit])
@@ -73,7 +80,9 @@ export function Dashboard() {
     body = <BackendUnreachable />
   } else if (noData) {
     body = <EmptyState />
-  } else if (!latest.data) {
+  } else if (!latest.data || thresholds.isPending) {
+    // isPending covers only the first load and its automatic retries (a few seconds);
+    // once those fail the query is in its error state and the dashboard renders below.
     body = <DashboardSkeleton />
   } else {
     body = (
@@ -83,6 +92,16 @@ export function Dashboard() {
         points={points}
         now={now}
         unreachableSince={unreachable ? latest.dataUpdatedAt : undefined}
+        thresholds={thresholds.data}
+        thresholdsProblem={
+          thresholds.isError ? (
+            <ThresholdsUnavailable
+              reason={thresholds.error.message}
+              onRetry={() => void thresholds.refetch()}
+              retrying={thresholds.isFetching}
+            />
+          ) : undefined
+        }
       />
     )
   }
@@ -109,9 +128,21 @@ interface DashboardContentProps {
   now: number
   /** Set when the backend stopped answering after data had loaded. */
   unreachableSince?: number
+  /** Undefined when GET /api/v1/thresholds failed: tiles then show no status. */
+  thresholds?: Thresholds
+  /** Shown above the metrics when thresholds could not be loaded. */
+  thresholdsProblem?: ReactNode
 }
 
-function DashboardContent({ snapshot, history, points, now, unreachableSince }: DashboardContentProps) {
+function DashboardContent({
+  snapshot,
+  history,
+  points,
+  now,
+  unreachableSince,
+  thresholds,
+  thresholdsProblem,
+}: DashboardContentProps) {
   const { cpu, memory, disk, network } = snapshot
   const networkAxis = throughputAxis(
     Math.max(0, ...points.flatMap((point) => [point.download ?? 0, point.upload ?? 0])),
@@ -126,6 +157,8 @@ function DashboardContent({ snapshot, history, points, now, unreachableSince }: 
         </div>
       )}
 
+      {thresholdsProblem}
+
       <HostSummary snapshot={snapshot} now={now} />
 
       {/*
@@ -139,7 +172,7 @@ function DashboardContent({ snapshot, history, points, now, unreachableSince }: 
           icon={Cpu}
           value={formatPercent(cpu.usage_percent)}
           meterPercent={cpu.usage_percent}
-          status={statusFor("cpu", cpu.usage_percent)}
+          status={thresholds && statusFor(thresholds, "cpu", cpu.usage_percent)}
           detail={`${cpu.logical_cores} logical cores`}
         />
         <StatTile
@@ -147,7 +180,7 @@ function DashboardContent({ snapshot, history, points, now, unreachableSince }: 
           icon={MemoryStick}
           value={formatPercent(memory.usage_percent)}
           meterPercent={memory.usage_percent}
-          status={statusFor("memory", memory.usage_percent)}
+          status={thresholds && statusFor(thresholds, "memory", memory.usage_percent)}
           detail={`${formatGb(memory.used_gb)} of ${formatGb(memory.total_gb)} · ${formatGb(memory.available_gb)} available`}
         />
         <StatTile
@@ -155,7 +188,7 @@ function DashboardContent({ snapshot, history, points, now, unreachableSince }: 
           icon={HardDrive}
           value={formatPercent(disk.usage_percent)}
           meterPercent={disk.usage_percent}
-          status={statusFor("disk", disk.usage_percent)}
+          status={thresholds && statusFor(thresholds, "disk", disk.usage_percent)}
           detail={`${formatGb(disk.used_gb)} of ${formatGb(disk.total_gb)} · ${formatGb(disk.free_gb)} free`}
         />
         <StatTile

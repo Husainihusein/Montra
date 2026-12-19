@@ -49,3 +49,16 @@ export interface MetricSnapshot {
   disk: DiskInfo
   network: NetworkInfo
 }
+
+/** Usage percentages at which a metric becomes a warning, then critical (backend/app/thresholds.py). */
+export interface Threshold {
+  warning: number
+  critical: number
+}
+
+/** GET /api/v1/thresholds: the backend is the single source of truth for health limits. */
+export interface Thresholds {
+  cpu: Threshold
+  memory: Threshold
+  disk: Threshold
+}

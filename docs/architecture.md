@@ -113,6 +113,10 @@ includes the routers. Database setup lives in
   first paint. Series colours come from a validated colourblind-safe palette,
   stepped separately for light and dark; status colours (ok / warning /
   critical) are reserved for state and always paired with an icon and label.
+- Health thresholds are loaded from `GET /api/v1/thresholds`; the frontend
+  keeps no copy of the numbers. If that request fails, the dashboard still
+  shows live metrics but hides ok / warning / critical labels behind an alert
+  with a retry button, and retries automatically every 10 s.
 - The dashboard shows the most recently reporting host; history requests are
   filtered by that hostname so charts never mix machines. Gaps in reporting
   break the chart lines instead of bridging them.

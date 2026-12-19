@@ -1,4 +1,4 @@
-import type { MetricSnapshot } from "@/api/types"
+import type { MetricSnapshot, Thresholds } from "@/api/types"
 
 /** A snapshot shaped exactly like GET /api/v1/metrics/latest returns. */
 export function makeSnapshot(overrides: Partial<MetricSnapshot> = {}): MetricSnapshot {
@@ -49,4 +49,13 @@ export function sampleRun(start: number, count: number): MetricSnapshot[] {
  */
 export function reportedTimeline(currentRunSamples: number): MetricSnapshot[] {
   return [...sampleRun(0, 9), ...sampleRun(48 + 52_108, currentRunSamples)]
+}
+
+/** Thresholds shaped exactly like GET /api/v1/thresholds returns (the backend's values). */
+export function makeThresholds(): Thresholds {
+  return {
+    cpu: { warning: 75, critical: 90 },
+    memory: { warning: 80, critical: 90 },
+    disk: { warning: 80, critical: 90 },
+  }
 }

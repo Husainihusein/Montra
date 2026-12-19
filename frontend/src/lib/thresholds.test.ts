@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { isStale, meterColorClass, statusFor } from "@/lib/thresholds"
+import { makeThresholds } from "@/test/fixtures"
 
 describe("statusFor", () => {
   it.each([
@@ -12,7 +13,15 @@ describe("statusFor", () => {
     ["memory", 80, "warning"],
     ["disk", 95, "critical"],
   ] as const)("%s at %s%% is %s", (metric, percent, expected) => {
-    expect(statusFor(metric, percent)).toBe(expected)
+    expect(statusFor(makeThresholds(), metric, percent)).toBe(expected)
+  })
+
+  it("uses whatever limits it is given (the backend's, not hard-coded ones)", () => {
+    const thresholds = { ...makeThresholds(), cpu: { warning: 5, critical: 50 } }
+
+    expect(statusFor(thresholds, "cpu", 4.9)).toBe("ok")
+    expect(statusFor(thresholds, "cpu", 5)).toBe("warning")
+    expect(statusFor(thresholds, "cpu", 50)).toBe("critical")
   })
 })
 

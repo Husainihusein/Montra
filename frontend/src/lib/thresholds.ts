@@ -1,18 +1,17 @@
-/** Health thresholds, kept in one place so tiles, badges and tests agree. */
+/** Health status helpers. The threshold values themselves come from the backend (GET /api/v1/thresholds). */
+
+import type { Thresholds } from "@/api/types"
 
 export type Status = "ok" | "warning" | "critical"
 
-export type ThresholdMetric = "cpu" | "memory" | "disk"
+export type ThresholdMetric = keyof Thresholds
 
-export const THRESHOLDS: Record<ThresholdMetric, { warning: number; critical: number }> = {
-  cpu: { warning: 75, critical: 90 },
-  memory: { warning: 80, critical: 90 },
-  disk: { warning: 80, critical: 90 },
-}
-
-/** Status for a usage percentage. A value exactly on a threshold counts as reaching it. */
-export function statusFor(metric: ThresholdMetric, percent: number): Status {
-  const { warning, critical } = THRESHOLDS[metric]
+/**
+ * Status for a usage percentage. A value exactly on a threshold counts as reaching it.
+ * Mirrors status_for() in backend/app/thresholds.py.
+ */
+export function statusFor(thresholds: Thresholds, metric: ThresholdMetric, percent: number): Status {
+  const { warning, critical } = thresholds[metric]
   if (percent >= critical) return "critical"
   if (percent >= warning) return "warning"
   return "ok"

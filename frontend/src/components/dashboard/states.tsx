@@ -1,6 +1,7 @@
-import { CircleSlash, Unplug } from "lucide-react"
+import { CircleAlert, CircleSlash, Unplug } from "lucide-react"
 import type { ReactNode } from "react"
 
+import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 
 /** Placeholder shapes matching the dashboard layout while the first data loads. */
@@ -50,5 +51,33 @@ export function BackendUnreachable({ lastUpdated }: { lastUpdated?: string }) {
       </p>
       {lastUpdated && <p className="mt-2 text-xs">Last successful update: {lastUpdated}</p>}
     </Message>
+  )
+}
+
+/**
+ * GET /api/v1/thresholds failed. The metrics are still real, so the dashboard keeps showing
+ * them, but without ok / warning / critical labels: guessing a status would be worse than none.
+ */
+export function ThresholdsUnavailable({
+  reason,
+  onRetry,
+  retrying,
+}: {
+  reason: string
+  onRetry: () => void
+  retrying: boolean
+}) {
+  return (
+    <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border px-3 py-2 text-xs">
+      <CircleAlert aria-hidden className="size-4 text-status-warning" />
+      <p className="min-w-0 flex-1 text-muted-foreground">
+        <span className="font-medium text-foreground">Health thresholds unavailable.</span> Metrics are
+        live, but warning and critical statuses are hidden until thresholds load ({reason}). Retrying
+        automatically.
+      </p>
+      <Button variant="outline" size="xs" onClick={onRetry} disabled={retrying}>
+        {retrying ? "Retrying…" : "Retry now"}
+      </Button>
+    </div>
   )
 }
