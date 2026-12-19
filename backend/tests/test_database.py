@@ -100,3 +100,14 @@ def test_get_db_closes_session_when_endpoint_fails(monkeypatch: pytest.MonkeyPat
     with pytest.raises(ValueError):
         dependency.throw(ValueError("endpoint failed"))
     session.__exit__.assert_called_once()
+
+
+def test_metric_snapshots_has_hostname_timestamp_index() -> None:
+    # Must match migration 0003, or alembic --autogenerate would try to drop the index.
+    from app.models import MetricSnapshotRecord
+
+    indexes = {index.name: index for index in MetricSnapshotRecord.__table__.indexes}
+
+    index = indexes["ix_metric_snapshots_hostname_timestamp"]
+    assert [column.name for column in index.columns] == ["hostname", "timestamp"]
+    assert not index.unique

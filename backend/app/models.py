@@ -5,7 +5,7 @@ Not to be confused with the Pydantic models in metrics.py, which describe API re
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, Float, Identity, Integer, String, text
+from sqlalchemy import BigInteger, DateTime, Float, Identity, Index, Integer, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -32,6 +32,11 @@ class MetricSnapshotRecord(Base):
     """One stored monitoring snapshot: a flattened copy of the agent's nested snapshot."""
 
     __tablename__ = "metric_snapshots"
+    # Serves "snapshots for one host, ordered by time" (history and investigation windows).
+    # Created by migration 0003; declared here too so autogenerate does not try to drop it.
+    __table_args__ = (
+        Index("ix_metric_snapshots_hostname_timestamp", "hostname", "timestamp"),
+    )
 
     # BigInteger because every agent adds a row every few seconds.
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)

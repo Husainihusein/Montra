@@ -80,11 +80,15 @@ creates the application and includes the router. Database setup lives in
   - `0001` creates `servers` (not yet used by the API).
   - `0002` creates `metric_snapshots`: one row per snapshot, `timestamp` is
     `TIMESTAMP WITH TIME ZONE`, byte counters are `BIGINT`.
+  - `0003` adds the index `ix_metric_snapshots_hostname_timestamp` on
+    `(hostname, timestamp)`. Every history query filters by host and orders
+    by time; PostgreSQL scans the index backwards for `ORDER BY timestamp
+    DESC`, so one ascending index serves both directions. The index is also
+    declared on the model so `alembic --autogenerate` does not try to drop it.
 - The `servers` table existed before Alembic was introduced. Such a database
   is marked with `alembic stamp 0001` (no schema change) and then upgraded
-  normally; a fresh database runs both migrations.
-- **Planned:** an index on `(hostname, timestamp)` (history queries currently
-  scan the table), and linking snapshots to `servers`.
+  normally; a fresh database runs all migrations.
+- **Planned:** linking snapshots to `servers`.
 
 ## Frontend (presentation tier): Implemented
 

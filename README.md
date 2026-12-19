@@ -20,7 +20,7 @@ Implemented:
 Planned (not implemented):
 
 - Server registration and multi-host selection (needs a hosts endpoint)
-- Time-range queries and a timestamp index for long histories
+- Time-range queries for long histories
 - Alerts and notifications
 - Authentication
 
@@ -48,7 +48,7 @@ montra/
 │   │   ├── metrics.py        # Metrics API: models, POST, GET latest/history
 │   │   ├── models.py         # SQLAlchemy tables (metric_snapshots, servers)
 │   │   └── database.py       # DATABASE_URL, engine, sessions, get_db()
-│   ├── alembic/              # Database migrations (0001 servers, 0002 metric_snapshots)
+│   ├── alembic/              # Database migrations (0001 servers, 0002 metric_snapshots, 0003 index)
 │   ├── alembic.ini
 │   ├── tests/                # pytest tests (no database needed)
 │   └── requirements.txt
