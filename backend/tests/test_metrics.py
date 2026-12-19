@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import OperationalError
 
 from app.main import app
@@ -238,3 +239,245 @@ def test_database_failure_rolls_back_and_returns_500(db_session: MagicMock) -> N
     assert response.json() == {"detail": "Could not save the metric snapshot."}
     assert "metric_snapshots" not in response.text
     assert "connection" not in response.text
+
+
+# --- Retrieval: shared helpers -------------------------------------------------
+
+LATEST_URL = "/api/v1/metrics/latest"
+HISTORY_URL = "/api/v1/metrics/history"
+
+
+def make_record(
+    record_id: int, minute: int, hostname: str = "montra-dev", **overrides: object
+) -> MetricSnapshotRecord:
+    """A stored row as PostgreSQL would return it (timestamp at 03:<minute>:00 UTC)."""
+    values = {
+        "id": record_id,
+        "timestamp": datetime(2026, 12, 18, 3, minute, 0, tzinfo=timezone.utc),
+        "hostname": hostname,
+        "os": "Linux 6.8.0-45-generic",
+        "cpu_usage_percent": 7.5,
+        "logical_cores": 8,
+        "physical_cores": 4,
+        "memory_total_gb": 15.5,
+        "memory_used_gb": 3.21,
+        "memory_available_gb": 11.87,
+        "memory_usage_percent": 23.4,
+        "disk_path": "/",
+        "disk_total_gb": 1006.85,
+        "disk_used_gb": 12.4,
+        "disk_free_gb": 943.2,
+        "disk_usage_percent": 1.3,
+        "network_bytes_sent": 48213004,
+        "network_bytes_received": 913552210,
+        "elapsed_seconds": 6.004,
+        "upload_mb_s": 0.0123,
+        "download_mb_s": 1.874,
+    }
+    values.update(overrides)
+    return MetricSnapshotRecord(**values)
+
+
+def executed_sql(db_session: MagicMock) -> str:
+    """The SQL the endpoint sent to session.scalars(), as PostgreSQL text with values inlined."""
+    db_session.scalars.assert_called_once()
+    statement = db_session.scalars.call_args.args[0]
+    return str(statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
+
+
+ORDER_NEWEST_FIRST = "ORDER BY metric_snapshots.timestamp DESC, metric_snapshots.id DESC"
+
+
+# --- GET /api/v1/metrics/latest ---------------------------------------------
+
+
+def test_latest_returns_nested_snapshot(db_session: MagicMock) -> None:
+    db_session.scalars.return_value.first.return_value = make_record(9, 43)
+
+    response = client.get(LATEST_URL)
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "id": 9,
+        "timestamp": "2026-12-18T03:43:00Z",
+        "system": {"hostname": "montra-dev", "os": "Linux 6.8.0-45-generic"},
+        "cpu": {"usage_percent": 7.5, "logical_cores": 8, "physical_cores": 4},
+        "memory": {"total_gb": 15.5, "used_gb": 3.21, "available_gb": 11.87, "usage_percent": 23.4},
+        "disk": {"path": "/", "total_gb": 1006.85, "used_gb": 12.4, "free_gb": 943.2, "usage_percent": 1.3},
+        "network": {
+            "bytes_sent": 48213004,
+            "bytes_received": 913552210,
+            "elapsed_seconds": 6.004,
+            "upload_mb_s": 0.0123,
+            "download_mb_s": 1.874,
+        },
+    }
+
+
+def test_latest_returns_null_fields_as_null(db_session: MagicMock) -> None:
+    db_session.scalars.return_value.first.return_value = make_record(
+        1, 0, physical_cores=None, elapsed_seconds=None, upload_mb_s=None, download_mb_s=None
+    )
+
+    body = client.get(LATEST_URL).json()
+
+    assert body["cpu"]["physical_cores"] is None
+    assert body["network"]["elapsed_seconds"] is None
+    assert body["network"]["upload_mb_s"] is None
+    assert body["network"]["download_mb_s"] is None
+
+
+def test_latest_reports_timestamp_in_utc(db_session: MagicMock) -> None:
+    # A database session set to another timezone returns e.g. +08:00; the API still says UTC.
+    kuala_lumpur = timezone(timedelta(hours=8))
+    db_session.scalars.return_value.first.return_value = make_record(
+        1, 0, timestamp=datetime(2026, 12, 18, 11, 43, 0, tzinfo=kuala_lumpur)
+    )
+
+    assert client.get(LATEST_URL).json()["timestamp"] == "2026-12-18T03:43:00Z"
+
+
+def test_latest_returns_404_when_no_snapshots(db_session: MagicMock) -> None:
+    db_session.scalars.return_value.first.return_value = None
+
+    response = client.get(LATEST_URL)
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "No metric snapshots found."}
+
+
+def test_latest_query_takes_newest_single_row(db_session: MagicMock) -> None:
+    db_session.scalars.return_value.first.return_value = None
+
+    client.get(LATEST_URL)
+    sql = executed_sql(db_session)
+
+    assert ORDER_NEWEST_FIRST in sql
+    assert "LIMIT 1" in sql
+    assert "WHERE" not in sql
+
+
+def test_latest_filters_by_hostname(db_session: MagicMock) -> None:
+    db_session.scalars.return_value.first.return_value = make_record(3, 10, hostname="web-01")
+
+    response = client.get(LATEST_URL, params={"hostname": "web-01"})
+
+    assert response.status_code == 200
+    assert response.json()["system"]["hostname"] == "web-01"
+    assert "WHERE metric_snapshots.hostname = 'web-01'" in executed_sql(db_session)
+
+
+def test_latest_returns_404_for_unknown_hostname(db_session: MagicMock) -> None:
+    db_session.scalars.return_value.first.return_value = None
+
+    response = client.get(LATEST_URL, params={"hostname": "no-such-host"})
+
+    assert response.status_code == 404
+    assert "WHERE metric_snapshots.hostname = 'no-such-host'" in executed_sql(db_session)
+
+
+# --- GET /api/v1/metrics/history --------------------------------------------
+
+
+def test_history_returns_snapshots_oldest_first(db_session: MagicMock) -> None:
+    # The database returns newest first (ORDER BY ... DESC); the API must reverse it.
+    db_session.scalars.return_value.all.return_value = [
+        make_record(3, 30),
+        make_record(2, 20),
+        make_record(1, 10),
+    ]
+
+    response = client.get(HISTORY_URL)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [snapshot["id"] for snapshot in body] == [1, 2, 3]
+    assert [snapshot["timestamp"] for snapshot in body] == [
+        "2026-12-18T03:10:00Z",
+        "2026-12-18T03:20:00Z",
+        "2026-12-18T03:30:00Z",
+    ]
+    # Each item has the full nested structure.
+    assert set(body[0]) == {"id", "timestamp", "system", "cpu", "memory", "disk", "network"}
+
+
+def test_history_uses_default_limit_of_100(db_session: MagicMock) -> None:
+    db_session.scalars.return_value.all.return_value = []
+
+    client.get(HISTORY_URL)
+    sql = executed_sql(db_session)
+
+    assert ORDER_NEWEST_FIRST in sql
+    assert "LIMIT 100" in sql
+    assert "WHERE" not in sql
+
+
+def test_history_uses_requested_limit(db_session: MagicMock) -> None:
+    db_session.scalars.return_value.all.return_value = []
+
+    client.get(HISTORY_URL, params={"limit": 5})
+
+    assert "LIMIT 5" in executed_sql(db_session)
+
+
+@pytest.mark.parametrize("limit", [1, 1000])
+def test_history_accepts_limit_boundaries(db_session: MagicMock, limit: int) -> None:
+    db_session.scalars.return_value.all.return_value = []
+
+    response = client.get(HISTORY_URL, params={"limit": limit})
+
+    assert response.status_code == 200
+    assert f"LIMIT {limit}" in executed_sql(db_session)
+
+
+@pytest.mark.parametrize("limit", ["0", "-1", "1001", "abc", "2.5"])
+def test_history_rejects_invalid_limit(db_session: MagicMock, limit: str) -> None:
+    response = client.get(HISTORY_URL, params={"limit": limit})
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["query", "limit"]
+    db_session.scalars.assert_not_called()
+
+
+def test_history_returns_empty_list_when_no_snapshots(db_session: MagicMock) -> None:
+    db_session.scalars.return_value.all.return_value = []
+
+    response = client.get(HISTORY_URL)
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+def test_history_filters_by_hostname(db_session: MagicMock) -> None:
+    db_session.scalars.return_value.all.return_value = [
+        make_record(5, 20, hostname="web-01"),
+        make_record(4, 10, hostname="web-01"),
+    ]
+
+    response = client.get(HISTORY_URL, params={"hostname": "web-01", "limit": 50})
+
+    body = response.json()
+    assert [snapshot["id"] for snapshot in body] == [4, 5]
+    assert {snapshot["system"]["hostname"] for snapshot in body} == {"web-01"}
+    sql = executed_sql(db_session)
+    assert "WHERE metric_snapshots.hostname = 'web-01'" in sql
+    assert ORDER_NEWEST_FIRST in sql
+    assert "LIMIT 50" in sql
+
+
+def test_history_returns_empty_list_for_unknown_hostname(db_session: MagicMock) -> None:
+    db_session.scalars.return_value.all.return_value = []
+
+    response = client.get(HISTORY_URL, params={"hostname": "no-such-host"})
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+@pytest.mark.parametrize("url", [LATEST_URL, HISTORY_URL])
+def test_empty_hostname_is_rejected(db_session: MagicMock, url: str) -> None:
+    response = client.get(url, params={"hostname": ""})
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["query", "hostname"]
+    db_session.scalars.assert_not_called()
