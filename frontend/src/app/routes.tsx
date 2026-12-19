@@ -10,6 +10,9 @@ import { Skeleton } from "@/components/ui/skeleton"
 const InvestigationsPage = lazy(() =>
   import("@/components/investigations/investigations-page").then((module) => ({ default: module.InvestigationsPage })),
 )
+const InvestigationPage = lazy(() =>
+  import("@/components/investigations/investigation-page").then((module) => ({ default: module.InvestigationPage })),
+)
 
 /** Every page of the app. The router itself (browser history, or memory in tests) is supplied
  * by the caller, so these routes can be rendered at any path. */
@@ -20,7 +23,7 @@ export function AppRoutes() {
         <Route index element={<Dashboard />} />
         <Route path="investigations">
           <Route index element={<Lazy><InvestigationsPage /></Lazy>} />
-          <Route path=":id" element={<InvestigationPlaceholder />} />
+          <Route path=":id" element={<Lazy><InvestigationPage /></Lazy>} />
         </Route>
         <Route path="learn">
           <Route
@@ -35,11 +38,6 @@ export function AppRoutes() {
       </Route>
     </Routes>
   )
-}
-
-function InvestigationPlaceholder() {
-  const { id } = useParams()
-  return <PlaceholderPage title={`Investigation ${id}`} description="Investigation results will appear here." />
 }
 
 function LessonPlaceholder() {

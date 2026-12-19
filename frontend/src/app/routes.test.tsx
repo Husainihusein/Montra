@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { AppRoutes } from "@/app/routes"
 import { ThemeProvider } from "@/components/theme/theme-provider"
 import { mockChartSize } from "@/test/chart"
-import { jsonResponse, makeSnapshot, makeThresholds } from "@/test/fixtures"
+import { jsonResponse, makeInvestigation, makeSnapshot, makeThresholds } from "@/test/fixtures"
 
 function renderAt(path: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -34,6 +34,7 @@ beforeEach(() => {
       if (url.startsWith("/api/v1/metrics/latest")) return jsonResponse(makeSnapshot())
       if (url.startsWith("/api/v1/metrics/history")) return jsonResponse([makeSnapshot()])
       if (url === "/api/v1/thresholds") return jsonResponse(makeThresholds())
+      if (url === "/api/v1/investigations/12") return jsonResponse(makeInvestigation({ id: 12 }))
       if (url.startsWith("/api/v1/investigations")) return jsonResponse([])
       throw new Error(`Unexpected request: ${url}`)
     }),
@@ -54,7 +55,7 @@ describe("App routes", () => {
 
   it.each([
     ["/investigations", "Investigations", "Investigations"],
-    ["/investigations/12", "Investigation 12", "Investigations"],
+    ["/investigations/12", "Investigation #12", "Investigations"],
     ["/learn", "Learn", "Learn"],
     ["/learn/load-average", "Lesson: load-average", "Learn"],
   ])("renders %s inside the shell without dashboard controls", async (path, heading, active) => {

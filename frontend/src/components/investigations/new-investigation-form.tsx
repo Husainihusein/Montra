@@ -1,28 +1,19 @@
-import { CircleAlert, Search, TriangleAlert } from "lucide-react"
+import { CircleAlert, Search } from "lucide-react"
 import { useId, useState, type FormEvent, type ReactNode } from "react"
 import { useNavigate } from "react-router"
 
-import { ApiError } from "@/api/client"
-import { creationDefinitelyFailed, isUnreachable } from "@/api/investigations"
 import type { InvestigationRequest, InvestigationScope } from "@/api/types"
+import { CreateOutcomeAlert } from "@/components/investigations/create-outcome-alert"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useCreateInvestigation } from "@/hooks/use-investigations"
+import { describeCreateError } from "@/lib/create-outcome"
 import { SCOPE_OPTIONS, WINDOW_OPTIONS } from "@/lib/investigation-options"
 import { formatWindowLength, localTimeZone, parseLocalDateTime, toLocalDateTimeValue } from "@/lib/time-window"
 import { cn } from "@/lib/utils"
 
-type Field = "host" | "scope" | "window" | "end"
-type FieldErrors = Partial<Record<Field, string>>
+type FieldErrors = ReturnType<typeof describeCreateError>["fields"]
 type EndMode = "now" | "custom"
-
-/** Backend request fields (as in FastAPI's 422 "loc") -> form fields. */
-const API_FIELDS: Record<string, Field> = {
-  hostname: "host",
-  scope: "scope",
-  window_minutes: "window",
-  window_end: "end",
-}
 
 interface NewInvestigationFormProps {
   /** The host the dashboard reports on; pre-fills the host field until the user edits it. */
@@ -48,7 +39,7 @@ export function NewInvestigationForm({ defaultHost }: NewInvestigationFormProps)
   const [clientErrors, setClientErrors] = useState<FieldErrors>({})
 
   const host = hostInput ?? defaultHost ?? ""
-  const server = describeServerError(create.error)
+  const server = describeCreateError(create.error)
   const errors: FieldErrors = { ...server.fields, ...clientErrors }
 
   /** Any edit clears the previous attempt's messages. */
@@ -171,7 +162,7 @@ export function NewInvestigationForm({ defaultHost }: NewInvestigationFormProps)
         . It reads data Montra already collected and changes nothing on the host.
       </p>
 
-      {server.alert && <FormAlert {...server.alert} />}
+      {server.alert && <CreateOutcomeAlert {...server.alert} />}
 
       <div>
         <Button type="submit" disabled={create.isPending} aria-disabled={create.isPending}>
@@ -180,70 +171,6 @@ export function NewInvestigationForm({ defaultHost }: NewInvestigationFormProps)
         </Button>
       </div>
     </form>
-  )
-}
-
-interface ServerErrorView {
-  fields: FieldErrors
-  alert?: { tone: "uncertain" | "error"; title: string; body: string }
-}
-
-/**
- * What to show for a failed create. Only a 404 or 422 guarantees nothing was stored (see
- * creationDefinitelyFailed); every other failure is reported as "may have been created".
- */
-function describeServerError(error: Error | null): ServerErrorView {
-  if (!error) return { fields: {} }
-  if (!creationDefinitelyFailed(error)) {
-    return { fields: {}, alert: { tone: "uncertain", title: "The investigation may have been created.", body: uncertainReason(error) } }
-  }
-  if (error instanceof ApiError && error.status === 404) {
-    return { fields: { host: error.message } }
-  }
-  if (error instanceof ApiError && error.status === 422) {
-    const fields: FieldErrors = {}
-    const other: string[] = []
-    for (const { field, message } of error.fieldErrors) {
-      const target = API_FIELDS[field.split(".")[0]]
-      if (target && !fields[target]) fields[target] = message
-      else if (!target) other.push(message)
-    }
-    if (error.fieldErrors.length === 0) other.push(error.message)
-    return {
-      fields,
-      alert: other.length
-        ? { tone: "error", title: "The backend rejected the request.", body: `${other.join(" ")} Nothing was stored.` }
-        : undefined,
-    }
-  }
-  return { fields: {} }
-}
-
-const CHECK_HISTORY = "Check the history before running it again."
-
-/** Why the outcome is unknown, in words that never claim nothing was stored. */
-function uncertainReason(error: Error): string {
-  if (isUnreachable(error)) {
-    return `The connection to the backend failed before its answer arrived, so Montra can't tell whether it was stored. ${CHECK_HISTORY}`
-  }
-  if (error instanceof ApiError) {
-    return `The backend reported an error ("${error.message.replace(/[.!?]+$/, "")}") that may have happened after the investigation was saved. ${CHECK_HISTORY}`
-  }
-  return `Montra couldn't read the backend's answer, so it can't tell whether the investigation was stored. ${CHECK_HISTORY}`
-}
-
-function FormAlert({ tone, title, body }: NonNullable<ServerErrorView["alert"]>) {
-  const Icon = tone === "uncertain" ? TriangleAlert : CircleAlert
-  return (
-    <div role="alert" className="flex gap-2 rounded-md border px-3 py-2 text-xs">
-      <Icon
-        aria-hidden
-        className={cn("mt-px size-4 shrink-0", tone === "uncertain" ? "text-status-warning-strong" : "text-status-critical")}
-      />
-      <p className="text-muted-foreground">
-        <span className="font-medium text-foreground">{title}</span> {body}
-      </p>
-    </div>
   )
 }
 

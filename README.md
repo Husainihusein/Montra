@@ -18,11 +18,14 @@ Implemented:
   Stores snapshots in PostgreSQL and serves the latest snapshot and history.
   A deterministic **investigation engine** analyses one host's stored history
   over a time window with CPU, memory, disk and network rules and stores the
-  findings (API only so far; no investigation UI yet).
+  findings.
 - **Database**: PostgreSQL 18 in Docker Compose, schema managed by Alembic
   migrations.
 - **Frontend** (`frontend/`): React dashboard with live-updating stat tiles,
-  charts and a light/dark theme.
+  charts and a light/dark theme. The **Investigations** page starts
+  investigations and lists recent ones; each result page shows the stored
+  overall status, evidence quality, and every finding's measurements, rule
+  conditions (Yes / No / Not evaluated) and any evidence that was unavailable.
 
 Planned (not implemented):
 
@@ -67,7 +70,7 @@ montra/
 │   │   ├── api/              # Typed API client
 │   │   ├── hooks/            # TanStack Query hooks (polling)
 │   │   ├── lib/              # Formatting, thresholds, chart data
-│   │   ├── components/       # Dashboard, layout, theme, shadcn/ui
+│   │   ├── components/       # Dashboard, investigations, layout, theme, shadcn/ui
 │   │   └── index.css         # Tailwind + light/dark theme tokens
 │   ├── package.json
 │   └── vite.config.ts        # Includes the /api dev proxy to the backend
