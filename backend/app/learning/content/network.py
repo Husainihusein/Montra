@@ -181,8 +181,9 @@ PROC_NET_DEV = Command(
     ),
     output_fields=[
         OutputField(field="Interface names", meaning="Every interface this shell can see: physical cards, loopback, bridges, VPN and tunnel interfaces, and container links.", look_for="Which of them Montra reports: the agent leaves out `lo` and `veth*`, and lists at most 16."),
-        OutputField(field="Receive errs / drop", meaning="Damaged packets received, and received packets discarded. On most kernels the drop column also includes packets the card missed.", look_for="Receive problems point to the link, the sender or this machine not keeping up."),
-        OutputField(field="Transmit errs / drop", meaning="Packets that failed to send, and packets discarded before sending, for example because a queue was full.", look_for="Transmit problems point to this machine's side: driver, queue or link."),
+        OutputField(field="Receive errs / drop", meaning="Receive errors as the driver reports them, such as damaged frames, and received packets discarded. The drop column also adds the packets the card missed (`rx_missed_errors`).", look_for="Receive problems point to the link, the sender or this machine not keeping up."),
+        OutputField(field="Transmit errs / drop", meaning="Transmit errors as the driver reports them, and packets discarded before sending, for example because a queue was full.", look_for="Transmit problems point to this machine's side: driver, queue or link."),
+        OutputField(field="frame / carrier", meaning="Sums of several kinds: frame adds length, overrun, CRC and frame errors; carrier adds carrier, aborted, window and heartbeat errors.", look_for="`ip -s -s link` shows each kind separately."),
         OutputField(field="bytes / packets", meaning="Traffic since boot in each direction.", look_for="Run it twice and subtract to get a rate; there is no rate here."),
     ],
     look_for=[
@@ -223,7 +224,7 @@ IP_LINK_DETAILS = Command(
 SS_TCP_INFO = Command(
     id="ss-tcp-info",
     template="ss -tin",
-    purpose="Shows each open TCP connection with its round-trip time and how many segments it had to send again.",
+    purpose="Shows each open TCP connection with its round-trip time and how many segments it had to send again. TCP only: UDP traffic is not shown.",
     example_output=(
         "State  Recv-Q Send-Q    Local Address:Port      Peer Address:Port\n"
         "ESTAB  0      0           192.0.2.10:52814    198.51.100.7:443\n"
@@ -244,11 +245,76 @@ SS_TCP_INFO = Command(
     ],
 )
 
+# Version 2 also qualifies errors and drops (what each counter includes depends on the kernel
+# and driver) and describes nstat and ethtool -S more precisely.
+CONCEPT_V2 = [
+    "Every network interface keeps counters since boot. Two of them tell you about trouble, and "
+    "they usually point to different causes.",
+    "Errors count packets the interface could not receive or send correctly. Typical examples "
+    "are failed checksums (CRC errors), frames of the wrong length, lost carrier signal and "
+    "collisions, so errors most often point to the physical layer: a faulty cable or connector, "
+    "a failing card or switch port, Wi-Fi interference, or mismatched speed or duplex.",
+    "Drops count packets that were discarded, usually not because they were damaged. The most "
+    "common reason is that packets arrived faster than the system took them from the card, so "
+    "its receive buffer was full. Some kernels and drivers also count packets nobody wanted (for "
+    "example a protocol nothing on the machine listens to) as drops, so a slow trickle can be "
+    "harmless.",
+    "Exactly what goes into each counter depends on the kernel and the driver. In "
+    "`/proc/net/dev`, which Montra reads, the receive drop count also includes missed packets "
+    "(`missed` or `rx_missed_errors`): packets the card itself had no room for, a sign the "
+    "machine is not keeping up with incoming traffic.",
+]
+
+
+def _revised(command_id: str, **changes) -> Command:
+    original = next(command for command in NETWORK_ERRORS.commands if command.id == command_id)
+    return Command(**{**{field: getattr(original, field) for field in Command.model_fields}, **changes})
+
+
 NETWORK_ERRORS_V2 = Lesson(
     **{
         **{field: getattr(NETWORK_ERRORS, field) for field in Lesson.model_fields},
         "version": 2,
-        "commands": [*NETWORK_ERRORS.commands, PROC_NET_DEV, IP_LINK_DETAILS, SS_TCP_INFO],
+        "concept": CONCEPT_V2,
+        "commands": [
+            *(
+                _revised(
+                    command.id,
+                    purpose=(
+                        "Shows statistics the network driver keeps itself, when it provides them. "
+                        "Names and meanings vary between drivers; many virtual interfaces report few "
+                        "or none."
+                    ),
+                )
+                if command.id == "ethtool-driver-stats"
+                else _revised(
+                    command.id,
+                    purpose=(
+                        "`nstat` reports the kernel's network statistics: IP, TCP, UDP and other "
+                        "protocol counters. This command keeps four of them, totals since boot for "
+                        "this network namespace: TCP segments sent and re-sent, and UDP receive errors."
+                    ),
+                )
+                if command.id == "nstat-retransmits"
+                else _revised(
+                    command.id,
+                    output_fields=[
+                        OutputField(
+                            field="RX / TX errors",
+                            meaning="Receive and transmit errors as the driver reports them, such as damaged frames or failed transmissions.",
+                            look_for="Any value that keeps increasing.",
+                        ),
+                        *command.output_fields[1:],
+                    ],
+                )
+                if command.id == "ip-link-stats"
+                else command
+                for command in NETWORK_ERRORS.commands
+            ),
+            PROC_NET_DEV,
+            IP_LINK_DETAILS,
+            SS_TCP_INFO,
+        ],
     }
 )
 

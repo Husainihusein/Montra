@@ -29,8 +29,9 @@ from app.investigations.schemas import STATUS_ORDER, Status
 
 # One segment of a check id or observation key that stands for any subject, for rules that
 # name checks per subject (interface.eth0.errors -> interface.*.errors). A condition on a
-# pattern is met when any matching check has the outcome; a measured pattern shows the first
-# matching observation, which is the rule's most severe subject (rules list it first).
+# pattern is met when any matching check has the outcome. A measured pattern shows the subject
+# that satisfied the condition's wildcard; with no such wildcard, the rule's first (most severe)
+# subject, which carries the finding's status.
 WILDCARD = "*"
 
 
@@ -117,7 +118,7 @@ class Understand(ContentModel):
     # Plain-language meaning of the engine's conclusion. Shown under the engine's own summary.
     meaning: list[str] = Field(min_length=1, max_length=3)
     # Observation keys shown as confirmed measurements, in this order. A key with one `*`
-    # segment shows the first matching observation (see WILDCARD).
+    # segment shows one subject's observation (see WILDCARD).
     measured: list[str] = Field(default=[], max_length=4)
 
     @field_validator("measured")
@@ -272,7 +273,9 @@ class FindingGuide(ContentModel):
     # The rule versions this content was written for. Findings from other versions get the
     # lesson's status guidance instead, so text is never applied to logic it does not describe.
     rule_versions: list[int] = Field(min_length=1)
-    # Bump when the guidance changes meaning; reported with every resolved guide.
+    # Bump when the guidance changes meaning; reported with every resolved guide. This marks
+    # a revision, not stored history: only the current text is kept, and every finding is
+    # resolved against it when read. (Lessons differ: their old versions stay servable.)
     version: int = Field(ge=1)
     # The statuses this guide covers, each with a fallback variant (no check conditions).
     # Usually every status the rule can report; a guide may cover fewer while its content is

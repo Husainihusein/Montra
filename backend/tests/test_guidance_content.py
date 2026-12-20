@@ -11,12 +11,14 @@ import pytest
 
 from app.guidance.registry import GUIDES
 from app.guidance.schemas import ContentModel, FindingGuide
-from app.guidance.selection import key_matches
+from app.guidance.resolve import measured_observation
+from app.guidance.selection import key_matches, matched_subjects
 from app.investigations.evidence import InterfaceSample
 from app.investigations.rules import ALL_RULES
 from app.investigations.rules.common import RuleSpec
 from app.investigations.schemas import Finding
 from app.learning.registry import LESSONS
+from app.thresholds import INVESTIGATION_LIMITS
 from investigation_factories import make_evidence, make_sample, make_samples
 
 RULES = {rule.rule_id: rule for rule in ALL_RULES}
@@ -166,6 +168,22 @@ SCENARIOS = {
         ("frequent drops on one interface, one error on another", make_evidence(make_samples(
             150, interfaces=lambda i: (InterfaceSample("eth0", 0, 0, 5 if i % 2 else 0, 0), InterfaceSample("wlan0", 1 if i == 7 else 0, 0, 0, 0)),
         )), "warning", "errors-seen"),
+        ("frequent drops on one interface, one error on two others", make_evidence(make_samples(
+            150, interfaces=lambda i: (
+                InterfaceSample("eth0", 0, 0, 5 if i % 2 else 0, 0),
+                InterfaceSample("wlan0", 1 if i == 7 else 0, 0, 0, 0),
+                InterfaceSample("wlan1", 0, 1 if i == 9 else 0, 0, 0),
+            ),
+        )), "warning", "errors-seen"),
+        ("one error on one interface, frequent drops on another", make_evidence(make_samples(
+            150, interfaces=lambda i: (InterfaceSample("eth0", 1 if i == 3 else 0, 0, 0, 0), InterfaceSample("wlan0", 0, 0, 2 if i % 2 else 0, 0)),
+        )), "warning", "errors-seen"),
+        ("frequent errors on a bridge, frequent drops on eth0", make_evidence(make_samples(
+            150, interfaces=lambda i: (InterfaceSample("eth0", 0, 0, 3 if i % 2 else 0, 0), InterfaceSample("docker0", 1 if i % 2 else 0, 0, 0, 0)),
+        )), "critical", "frequent-errors"),
+        ("occasional drops after a clean interface in name order", make_evidence(make_samples(
+            150, interfaces=lambda i: (InterfaceSample("bond0", 0, 0, 0, 0), InterfaceSample("eth0", 0, 0, 1 if i == 5 else 0, 0)),
+        )), "info", "occasional-drops"),
         ("drops in half the intervals", make_evidence(make_samples(
             150, interfaces=lambda i: (InterfaceSample("eth0", 0, 0, 0, 4 if i % 2 else 0),),
         )), "warning", "frequent-drops"),
@@ -398,7 +416,7 @@ def test_network_guidance_never_claims_montra_measures_traffic_or_the_path() -> 
 def test_network_guidance_separates_errors_drops_directions_and_interfaces() -> None:
     problems = network_text({"frequent-errors", "errors-seen", "frequent-drops"})
     assert "adds receive and transmit together" in problems
-    assert "Errors and drops are different" in network_text({"frequent-errors"})
+    assert "depends on the kernel and the driver" in network_text({"frequent-errors"})
     assert "most severe one" in problems
     assert "loopback" in network_text({"clean-interfaces"}) and "at most 16" in network_text({"clean-interfaces"})
     assert "Cables, connectors and duplex only apply to physical cards" in network_text({"frequent-errors", "errors-seen"})
@@ -420,3 +438,78 @@ def test_smb_is_never_listed_as_a_source_of_iowait_alongside_nfs() -> None:
             for text in texts(variant):
                 if "SMB" in text and "iowait" in text:
                     assert "not established" in text or "may not" in text, f"{rule_id}/{variant.id}: {text}"
+
+
+def displayed_interfaces(finding: Finding) -> set[str]:
+    variant = GUIDES.for_finding(finding).variant
+    subjects = matched_subjects(variant.when, finding.reasoning)
+    shown = [measured_observation(finding.observations, key, subjects) for key in variant.understand.measured]
+    return {observation.key.split(".")[1] for observation in shown if observation is not None}
+
+
+def observed(finding: Finding, interface: str, name: str):
+    return next(o.value for o in finding.observations if o.key == f"interface.{interface}.{name}")
+
+
+@pytest.mark.parametrize("name", [scenario[0] for scenario in SCENARIOS["network.errors_drops"] if scenario[2] != "unknown"])
+def test_network_measured_values_come_from_an_interface_behind_the_variant(name) -> None:
+    """Never show an interface that played no part in choosing the guidance."""
+    _, finding, _, variant = next(item for item in scenario_findings("network.errors_drops") if item[0] == name)
+    shown = displayed_interfaces(finding)
+
+    assert len(shown) == 1, shown
+    interface = shown.pop()
+    errors, drops = observed(finding, interface, "errors_total"), observed(finding, interface, "drops_total")
+    if variant in {"frequent-errors", "errors-seen"}:
+        assert errors > 0
+    if variant == "frequent-errors":
+        assert observed(finding, interface, "error_interval_share") >= INVESTIGATION_LIMITS.network_frequent_fraction
+    if variant in {"frequent-drops", "occasional-drops"}:
+        assert errors == 0 and drops > 0
+    if variant == "frequent-drops":
+        assert observed(finding, interface, "drop_interval_share") >= INVESTIGATION_LIMITS.network_frequent_fraction
+    if variant == "clean-interfaces":
+        assert errors == 0 and drops == 0
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("frequent drops on one interface, one error on another", "wlan0"),
+        ("frequent drops on one interface, one error on two others", "wlan0"),
+        ("one error on one interface, frequent drops on another", "eth0"),
+        ("frequent errors on a bridge, frequent drops on eth0", "docker0"),
+        ("frequent drops while another interface has no interval", "eth0"),
+        ("occasional drops after a clean interface in name order", "eth0"),
+    ],
+)
+def test_mixed_interfaces_show_the_interface_that_matched(name, expected) -> None:
+    _, finding, _, _ = next(item for item in scenario_findings("network.errors_drops") if item[0] == name)
+
+    assert displayed_interfaces(finding) == {expected}
+
+
+def test_errors_and_drops_are_not_presented_as_exact_definitions() -> None:
+    text = network_text({variant.id for variant in guide_for("network.errors_drops").variants})
+    for absolute in ["intact", "drops are packets that were fine", "errors are packets that arrived damaged"]:
+        assert absolute not in text.lower()
+    for variant_id in ["frequent-errors", "frequent-drops"]:
+        assert "kernel and" in network_text({variant_id}) and "driver" in network_text({variant_id})
+
+
+def test_network_commands_are_described_for_what_they_cover() -> None:
+    steps = {step.id: step for variant in guide_for("network.errors_drops").variants for step in variant.investigate}
+    assert "kernel's network statistics, such as IP, TCP and UDP counters" in steps["protocol-counters"].why
+    assert "when it provides them" in steps["driver-counters"].why
+    assert any("no stats available" in reading.if_you_see for reading in steps["driver-counters"].readings)
+    assert "TCP only: UDP traffic does not appear" in steps["connections"].why
+
+
+def test_errors_seen_says_when_the_title_names_another_interface() -> None:
+    text = network_text({"errors-seen"})
+    assert "If the title names a different interface, that one had frequent drops instead" in text
+    assert "an interface that had errors" in text
+
+
+def test_smb_correction_is_a_new_revision_of_the_iowait_correlation_guide() -> None:
+    assert guide_for("disk.iowait_correlation").version == 2

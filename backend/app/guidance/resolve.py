@@ -24,8 +24,8 @@ from app.guidance.responses import (
     ResolvedTerm,
     ResolvedUnderstand,
 )
-from app.guidance.schemas import CURRENT_STATE_NOTE, CommandRef, FindingGuide, Variant
-from app.guidance.selection import key_matches
+from app.guidance.schemas import CURRENT_STATE_NOTE, WILDCARD, CommandRef, FindingGuide, Variant
+from app.guidance.selection import key_matches, matched_subjects, subject_prefix
 from app.investigations.schemas import EvidenceRef, Observation, StoredFinding
 from app.learning.registry import LESSONS, LessonRegistry
 from app.learning.safety import PLACEHOLDER
@@ -57,9 +57,19 @@ def placeholder_values(refs: list[EvidenceRef]) -> dict[PlaceholderKind, str]:
     }
 
 
-def first_observation(observations: list[Observation], key: str) -> Observation | None:
-    """The observation a measured key names. A key with a `*` segment gets the first match in the
-    finding's order: rules that judge several subjects list the most severe one first."""
+def measured_observation(observations: list[Observation], key: str, subjects: dict[str, str]) -> Observation | None:
+    """The observation a measured key names.
+
+    A key with a `*` segment shows the subject that satisfied the variant's condition, when the
+    condition had a wildcard for the same kind of subject; if that subject has no such
+    observation, nothing is shown rather than another subject's value. Otherwise it shows the
+    first match in the finding's order: the most severe subject, which carries the finding's
+    own status and is the one its title names.
+    """
+    prefix = subject_prefix(key)
+    if prefix is not None and prefix in subjects:
+        key = key.replace(WILDCARD, subjects[prefix], 1)
+        return next((observation for observation in observations if observation.key == key), None)
     return next((observation for observation in observations if key_matches(key, observation.key)), None)
 
 
@@ -95,6 +105,7 @@ class GuidanceResolver:
 
     def _stages(self, guide: FindingGuide, variant: Variant, finding: StoredFinding, findings: list[StoredFinding]) -> GuidedStages:
         values = placeholder_values(finding.evidence_refs)
+        subjects = matched_subjects(variant.when, finding.reasoning)
         by_rule = {other.rule_id: other for other in findings}
         lesson_keys = variant.learn.lessons or [finding.lesson_key]
         return GuidedStages(
@@ -106,7 +117,7 @@ class GuidanceResolver:
                 measured=[
                     MeasuredValue(**observation.model_dump(include=set(MeasuredValue.model_fields)))
                     for key in variant.understand.measured
-                    if (observation := first_observation(finding.observations, key)) is not None
+                    if (observation := measured_observation(finding.observations, key, subjects)) is not None
                 ],
             ),
             learn=ResolvedLearn(

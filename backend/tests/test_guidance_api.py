@@ -326,3 +326,18 @@ def test_placeholders_are_filled_only_with_one_safe_subject() -> None:
     assert placeholder_values(unsafe) == {}
 
     assert placeholder_values([EvidenceRef(kind="series", metric="load_1")]) == {}
+
+
+def test_measured_values_follow_the_interface_that_had_errors(db_session: MagicMock) -> None:
+    # eth0 drops often (listed first, named in the title); wlan0 had one error, which chose the variant.
+    interfaces = lambda i: (InterfaceSample("eth0", 0, 0, 5 if i % 2 else 0, 0), InterfaceSample("wlan0", 1 if i == 7 else 0, 0, 0, 0))
+    record = stored_investigation(db_session, make_samples(150, interfaces=interfaces))
+    network = next(finding for finding in record.findings if finding.rule_id == "network.errors_drops")
+
+    body = guidance(network.id).json()
+
+    assert network.title == "Frequent packet drops on eth0"
+    assert body["guidance"]["variant"] == "errors-seen"
+    measured = body["guidance"]["understand"]["measured"]
+    assert {item["key"].split(".")[1] for item in measured} == {"wlan0"}
+    assert measured[0]["label"] == "wlan0: errors (in + out)" and measured[0]["value"] == 1

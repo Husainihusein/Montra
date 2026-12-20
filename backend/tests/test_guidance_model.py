@@ -18,7 +18,7 @@ from app.guidance.schemas import (
     Understand,
     Variant,
 )
-from app.guidance.selection import check_outcome, key_matches, select_variant
+from app.guidance.selection import check_outcome, key_matches, matched_subjects, select_variant
 from app.investigations.schemas import Check, Finding
 
 VMSTAT = CommandRef(lesson="load-average", command="vmstat-run-queue")
@@ -307,3 +307,17 @@ def test_malformed_wildcards_are_rejected(reference) -> None:
         Condition(statuses=["warning"], checks={reference: "met"})
     with pytest.raises(ValidationError):
         Understand(meaning=["M"], measured=[reference])
+
+
+def test_matched_subjects_name_the_first_subject_with_the_required_outcome() -> None:
+    reasoning = [
+        Check(id="interface.eth0.errors", description="D", passed=True),
+        Check(id="interface.wlan0.errors", description="D", passed=False),
+        Check(id="interface.wlan1.errors", description="D", passed=False),
+    ]
+
+    assert matched_subjects(Condition(statuses=["warning"], checks={"interface.*.errors": "not_met"}), reasoning) == {"interface": "wlan0"}
+    assert matched_subjects(Condition(statuses=["warning"], checks={"interface.*.errors": "met"}), reasoning) == {"interface": "eth0"}
+    assert matched_subjects(Condition(statuses=["warning"], checks={"interface.*.errors": "absent"}), reasoning) == {}
+    assert matched_subjects(Condition(statuses=["warning"]), reasoning) == {}
+    assert matched_subjects(Condition(statuses=["warning"], checks={"load_1.high": "met"}), reasoning) == {}

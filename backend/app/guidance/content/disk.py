@@ -1158,7 +1158,8 @@ TOO_FEW_PAIRS = Variant(
 DISK_IOWAIT_CORRELATION = FindingGuide(
     rule_id="disk.iowait_correlation",
     rule_versions=[1],
-    version=1,
+    # Version 2: SMB mounts are no longer described as a source of iowait alongside NFS.
+    version=2,
     statuses=["warning", "info", "ok", "unknown"],
     variants=[
         MOVES_TOGETHER,

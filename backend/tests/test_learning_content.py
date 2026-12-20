@@ -376,7 +376,26 @@ def test_network_errors_v2_adds_read_only_commands_and_keeps_v1() -> None:
     assert [c.id for c in v1.commands] == ["ip-link-stats", "ethtool-link", "ethtool-driver-stats", "nstat-retransmits"]
     assert [c.id for c in v2.commands][4:] == ["proc-net-dev", "ip-link-details", "ss-tcp-info"]
     assert {c.template for c in v2.commands[4:]} == {"cat /proc/net/dev", "ip -d link show {interface}", "ss -tin"}
-    assert v2.concept == v1.concept and v2.terms == v1.terms
+    assert v2.terms == v1.terms
+
+
+def test_network_errors_v2_qualifies_counters_and_command_scope() -> None:
+    v1 = LESSONS.get("network-errors", 1)
+    v2 = LESSONS.get("network-errors")
+    by_id = {c.id: c for c in v2.commands}
+    concept = " ".join(v2.concept)
+
+    assert "depends on the kernel and the driver" in concept
+    assert "rx_missed_errors" in concept
+    assert "were fine but were thrown away" not in concept
+    assert "IP, TCP, UDP" in by_id["nstat-retransmits"].purpose
+    assert "when it provides them" in by_id["ethtool-driver-stats"].purpose
+    assert "TCP only" in by_id["ss-tcp-info"].purpose
+    assert by_id["ip-link-stats"].output_fields[0].meaning.startswith("Receive and transmit errors as the driver reports them")
+    # Templates and safety are unchanged; v1 is untouched.
+    assert [c.template for c in v2.commands[:4]] == [c.template for c in v1.commands]
+    assert v1.commands[0].output_fields[0].meaning == "Damaged packets received / failed transmissions."
+    assert "Errors are packets that arrived damaged" in " ".join(v1.concept)
 
 
 def test_iowait_and_disk_v3_keeps_smb_apart_from_nfs() -> None:

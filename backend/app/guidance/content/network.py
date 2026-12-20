@@ -7,8 +7,10 @@ along the path, so the guidance keeps what the counters can establish apart from
 other evidence, and the local end of a link apart from the path and the remote end.
 
 The rule names its checks and observations per interface (interface.eth0.errors), so this guide
-refers to them with a wildcard segment (interface.*.errors). The rule lists the most severe
-interface first, which is the one measured values show.
+refers to them with a wildcard segment (interface.*.errors). Measured values show the interface
+that satisfied the variant's condition (errors-seen: the first interface with errors) or, for
+status-only variants, the rule's first interface: the most severe, which carries the finding's
+status and is the one its title names.
 """
 
 from app.guidance.content.evidence import (
@@ -65,9 +67,22 @@ DROPS_MEASURED = [
 
 # --- Shared explanations -------------------------------------------------------------------
 
-WORST_INTERFACE_SHOWN = (
-    "The values shown are for the interface the finding names first, the most severe one. The "
-    "full table in Technical evidence lists every interface the agent reported."
+TITLE_INTERFACE_SHOWN = (
+    "The values shown are for the interface the finding's title names, the most severe one. "
+    "Other interfaces may have had the same problem: the full table in Technical evidence lists "
+    "every interface the agent reported."
+)
+ERROR_INTERFACE_SHOWN = (
+    "The values shown are for an interface that had errors: the first one in Montra's order, "
+    "which runs from most to least severe. The full table in Technical evidence lists every "
+    "interface the agent reported."
+)
+ERRORS_AND_DROPS = (
+    "In broad terms, errors count packets the interface could not receive or send correctly, "
+    "such as damaged frames, and drops count packets that were discarded, often because a buffer "
+    "or queue was full. Exactly what each counter includes depends on the kernel and the driver: "
+    "the receive drop count also includes packets the card missed, and some drivers count "
+    "unwanted packets as drops. The breakdown by kind says more than the totals."
 )
 DIRECTIONS_ADDED = (
     "Montra adds receive and transmit together for each interface, so the finding cannot say "
@@ -137,7 +152,7 @@ ALL_INTERFACES = Step(
 ERROR_BREAKDOWN = Step(
     id="error-breakdown",
     command=IP_LINK_STATS,
-    why="Breaks the interface's errors and drops down by kind and direction, which points to the cause. If the finding names several interfaces, start with the first one.",
+    why="Breaks the interface's errors and drops down by kind and direction, which points to the cause. If the finding names several interfaces, start with the one whose values are shown above.",
     readings=[
         Reading(
             if_you_see="`crc` or `frame` errors growing.",
@@ -151,7 +166,7 @@ ERROR_BREAKDOWN = Step(
         ),
         Reading(
             if_you_see="`dropped` or `missed` growing, with errors at 0.",
-            it_could_mean="Packets are intact but discarded: this machine or the interface is not keeping up.",
+            it_could_mean="Packets are being discarded rather than counted as damaged: often this machine or the interface is not keeping up.",
         ),
         Reading(
             if_you_see="No counter growing between runs.",
@@ -203,7 +218,7 @@ LINK_SETTINGS = Step(
 DRIVER_COUNTERS = Step(
     id="driver-counters",
     command=ETHTOOL_STATS,
-    why="Shows the driver's own counters, which name the reason for errors and drops more precisely than the kernel's totals.",
+    why="Shows the statistics the network driver keeps itself, when it provides them. Their names and meanings vary between drivers, and they often name the reason for errors and drops more precisely than the kernel's totals.",
     readings=[
         Reading(
             if_you_see="`rx_no_buffer`, `rx_missed` or similar counters growing.",
@@ -217,17 +232,21 @@ DRIVER_COUNTERS = Step(
             if_you_see="Counter names you do not recognise.",
             it_could_mean="They are specific to the driver. Its documentation explains them.",
         ),
+        Reading(
+            if_you_see="`no stats available`, or an `Operation not supported` error.",
+            it_could_mean="This driver, like many virtual interfaces, keeps no statistics of its own. Rely on the kernel's breakdown instead.",
+        ),
     ],
 )
 
 PROTOCOL_COUNTERS = Step(
     id="protocol-counters",
     command=NSTAT,
-    why="Shows whether TCP is re-sending data and whether programs are losing UDP packets, which tells you whether the drops reach applications.",
+    why="`nstat` reports the kernel's network statistics, such as IP, TCP and UDP counters. This command keeps four of them, totals since boot for this network namespace, to show whether TCP is re-sending data and whether programs are losing UDP packets.",
     readings=[
         Reading(
             if_you_see="`TcpRetransSegs` above about 1% of `TcpOutSegs`.",
-            it_could_mean="Packets are being lost somewhere, on this machine's link or further along the path. These totals cover all connections since boot.",
+            it_could_mean="Packets are being lost somewhere, on this machine's link or further along the path. These totals cover all connections and interfaces since boot, so they cannot say which.",
             next="Check which connections re-send data.",
         ),
         Reading(
@@ -240,7 +259,7 @@ PROTOCOL_COUNTERS = Step(
 CONNECTIONS = Step(
     id="connections",
     command=SS_TCP,
-    why="Shows round-trip time and re-sent data for each TCP connection, which separates a problem near this machine from one on the path to a particular peer.",
+    why="Shows round-trip time and re-sent data for each open TCP connection, which separates a problem near this machine from one on the path to a particular peer. It covers TCP only: UDP traffic does not appear.",
     readings=[
         Reading(
             if_you_see="Retransmissions or a high rtt to one peer only.",
@@ -252,7 +271,7 @@ CONNECTIONS = Step(
         ),
         Reading(
             if_you_see="Steady rtt and few retransmissions.",
-            it_could_mean="TCP traffic is getting through cleanly now.",
+            it_could_mean="TCP traffic is getting through cleanly now. This says nothing about UDP traffic.",
         ),
     ],
 )
@@ -355,18 +374,16 @@ FREQUENT_ERRORS = Variant(
     when=Condition(statuses=["critical"]),
     understand=Understand(
         meaning=[
-            "At least one interface had errors in a large share of the sample intervals: packets were damaged, or failed to send, again and again.",
+            "At least one interface had errors in a large share of the sample intervals: packets were repeatedly counted as received badly or not sent.",
             "Errors this persistent rarely fix themselves. On a physical card they usually mean a cable, port, card or negotiation problem; on a virtual one, a problem in the software or host beneath it.",
         ],
         measured=ERRORS_MEASURED,
     ),
     learn=Learn(
         focus=[
-            "Errors and drops are different. Errors are packets that arrived damaged or could not "
-            "be sent; drops are intact packets that were thrown away. Errors point to the link, "
-            "drops to capacity.",
+            ERRORS_AND_DROPS,
             DIRECTIONS_ADDED,
-            WORST_INTERFACE_SHOWN,
+            TITLE_INTERFACE_SHOWN,
         ],
         terms=[CRC_ERROR, DUPLEX],
         lessons=["network-errors"],
@@ -392,7 +409,8 @@ ERRORS_SEEN = Variant(
     understand=Understand(
         meaning=[
             "At least one interface had errors during the window, though not in most intervals.",
-            "Even occasional errors mean packets were damaged or failed to send. They can be a one-off, such as a cable being reseated, or the early sign of a failing part.",
+            "Even occasional errors usually mean packets were received damaged or could not be sent. They can be a one-off, such as a cable being reseated, or the early sign of a failing part.",
+            "The values below are for an interface that had errors. If the title names a different interface, that one had frequent drops instead: both happened.",
         ],
         measured=ERRORS_MEASURED,
     ),
@@ -402,7 +420,7 @@ ERRORS_SEEN = Variant(
             "and up. Errors that keep appearing, even rarely, usually come from a part that is "
             "starting to fail.",
             DIRECTIONS_ADDED,
-            WORST_INTERFACE_SHOWN,
+            ERROR_INTERFACE_SHOWN,
         ],
         terms=[CRC_ERROR, DUPLEX],
         lessons=["network-errors"],
@@ -433,15 +451,15 @@ FREQUENT_DROPS = Variant(
     understand=Understand(
         meaning=[
             "At least one interface dropped packets in a large share of the sample intervals, without errors.",
-            "The packets were intact but thrown away. Usually that means buffers or queues were full, though some systems also count packets nothing wanted as drops.",
+            "Drops usually count packets that were discarded rather than damaged, most often because buffers or queues were full. Depending on the kernel and driver, they can also include packets nothing on the machine wanted.",
         ],
         measured=DROPS_MEASURED,
     ),
     learn=Learn(
         focus=[
-            "Drops point to capacity rather than damage: packets arriving faster than this machine "
-            "collects them, or leaving faster than the interface sends them. The direction tells "
-            "you which.",
+            "Drops more often point to capacity than to damage: packets arriving faster than this "
+            "machine collects them, or leaving faster than the interface sends them. The direction "
+            "tells you which.",
             DIRECTIONS_ADDED,
             NO_TRAFFIC_JUDGED,
         ],
@@ -451,7 +469,7 @@ FREQUENT_DROPS = Variant(
     investigate=[ALL_INTERFACES, ERROR_BREAKDOWN, DRIVER_COUNTERS, INTERFACE_KIND, PROTOCOL_COUNTERS],
     interpret=Interpret(
         hypotheses=[RECEIVE_OVERLOAD, TRANSMIT_QUEUE, UNWANTED_PACKETS, VIRTUAL_PATH],
-        limitations=[WORST_INTERFACE_SHOWN, WHICH_INTERFACES, VIRTUAL_INTERFACES, COMMANDS_SHOW_NOW],
+        limitations=[TITLE_INTERFACE_SHOWN, WHICH_INTERFACES, VIRTUAL_INTERFACES, COMMANDS_SHOW_NOW],
     ),
     resolve=Resolve(
         summary=(
@@ -499,7 +517,7 @@ OCCASIONAL_DROPS = Variant(
         focus=[
             "Only drops that come with slow applications or retransmissions matter. A trickle of "
             "drops on a busy or bridged interface is normal.",
-            WORST_INTERFACE_SHOWN,
+            TITLE_INTERFACE_SHOWN,
         ],
         terms=[RING_BUFFER],
         lessons=["network-errors"],

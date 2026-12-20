@@ -33,6 +33,33 @@ def outcomes(reasoning: list[Check], check_id: str) -> set[CheckOutcome]:
     return found or {"absent"}
 
 
+def subject_prefix(pattern: str) -> str | None:
+    """The segments before a reference's wildcard (`interface` in `interface.*.errors`), or None."""
+    parts = pattern.split(".")
+    return ".".join(parts[: parts.index(WILDCARD)]) if WILDCARD in parts else None
+
+
+def matched_subjects(condition: Condition, reasoning: list[Check]) -> dict[str, str]:
+    """Which subject satisfied each wildcard in a condition, keyed by the subject prefix.
+
+    For `interface.*.errors: not_met` this is the first interface, in the finding's order, whose
+    errors check is not met. The rule lists subjects from most to least severe, so it is the most
+    severe subject that made the condition true. Measured values then show that subject, never
+    one that played no part in choosing the variant. `absent` binds nothing.
+    """
+    subjects: dict[str, str] = {}
+    for pattern, outcome in condition.checks.items():
+        prefix = subject_prefix(pattern)
+        if prefix is None or outcome == "absent" or prefix in subjects:
+            continue
+        position = pattern.split(".").index(WILDCARD)
+        for check in reasoning:
+            if key_matches(pattern, check.id) and outcomes([check], check.id) == {outcome}:
+                subjects[prefix] = check.id.split(".")[position]
+                break
+    return subjects
+
+
 def check_outcome(reasoning: list[Check], check_id: str) -> CheckOutcome:
     """How a check turned out in a finding's reasoning."""
     for check in reasoning:
