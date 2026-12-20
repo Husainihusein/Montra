@@ -1,4 +1,4 @@
-"""Example commands for configuration-changing actions: a narrow allowlist, separate from (and
+"""Example commands for actions that change the system: a narrow allowlist, separate from (and
 never relaxing) the read-only lesson command rules."""
 
 import pytest
@@ -8,8 +8,8 @@ from app.learning.safety import ALLOWED_PROGRAMS, command_problems
 
 
 def test_lowering_one_process_priority_is_allowed() -> None:
-    assert action_command_problems("renice --priority 10 -p {pid}") == []
-    assert action_command_problems("renice --priority 19 -p {pid}") == []
+    assert action_command_problems("renice --priority 10 -p {pid}", "runtime") == []
+    assert action_command_problems("renice --priority 19 -p {pid}", "runtime") == []
 
 
 @pytest.mark.parametrize(
@@ -27,7 +27,7 @@ def test_lowering_one_process_priority_is_allowed() -> None:
     ],
 )
 def test_renice_arguments_are_narrow(template, reason) -> None:
-    assert action_command_problems(template), reason
+    assert action_command_problems(template, "runtime"), reason
 
 
 @pytest.mark.parametrize(
@@ -48,7 +48,7 @@ def test_renice_arguments_are_narrow(template, reason) -> None:
     ],
 )
 def test_disruptive_and_unlisted_programs_are_refused(template) -> None:
-    problems = action_command_problems(template)
+    problems = action_command_problems(template, "runtime")
 
     assert any("not on the action allowlist" in problem for problem in problems)
 
@@ -70,7 +70,13 @@ def test_disruptive_and_unlisted_programs_are_refused(template) -> None:
     ],
 )
 def test_shell_features_are_refused(template) -> None:
-    assert action_command_problems(template)
+    assert action_command_problems(template, "runtime")
+
+
+def test_each_program_belongs_to_one_kind_of_change() -> None:
+    assert ALLOWED_ACTION_PROGRAMS["renice"].kind == "runtime"
+    assert any("runtime change, not a configuration change" in problem
+               for problem in action_command_problems("renice --priority 10 -p {pid}", "configuration"))
 
 
 def test_action_programs_are_not_read_only_programs() -> None:

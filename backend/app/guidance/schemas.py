@@ -38,7 +38,10 @@ Slug = Annotated[str, Field(pattern=r"^[a-z0-9-]+$", max_length=64)]
 # How a check must have turned out: met (passed is true), not_met (false), not_evaluated
 # (null: the rule could not evaluate it) or absent (the finding has no check with that id).
 CheckOutcome = Literal["met", "not_met", "not_evaluated", "absent"]
-ActionKind = Literal["advice", "configuration", "disruptive"]
+# advice: no system change (e.g. reschedule a job). runtime: a temporary change to something
+# running, lost when it exits (e.g. renice). configuration: a persistent change. disruptive:
+# interrupts work (stopping a process, restarting a service); described in prose only.
+ActionKind = Literal["advice", "runtime", "configuration", "disruptive"]
 
 
 class ContentModel(BaseModel):
@@ -150,7 +153,7 @@ class Action(ContentModel):
     # How to tell whether it worked: read-only lesson commands and/or prose.
     verify_commands: list[CommandRef] = []
     verify: list[str] = []
-    # Configuration changes only: an example, displayed without a copy button.
+    # Runtime and configuration changes only: an example, displayed without a copy button.
     example_command: str | None = None
     needs_root: bool = False
 
@@ -169,8 +172,8 @@ class Action(ContentModel):
                 raise ValueError(f"action {self.id}: disruptive actions are described in prose only, never as a command")
             return self
         if self.example_command is None or self.rollback is None:
-            raise ValueError(f"action {self.id}: a configuration action needs an example command and a rollback")
-        problems = action_command_problems(self.example_command)
+            raise ValueError(f"action {self.id}: a {self.kind} action needs an example command and a rollback")
+        problems = action_command_problems(self.example_command, self.kind)
         if problems:
             raise ValueError(f"action {self.id}: unsafe example command {self.example_command!r}: {'; '.join(problems)}")
         return self

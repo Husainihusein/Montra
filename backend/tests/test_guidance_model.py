@@ -29,9 +29,9 @@ def advice(**overrides) -> Action:
     return Action(**{**values, **overrides})
 
 
-def configuration(**overrides) -> Action:
+def runtime(**overrides) -> Action:
     values = dict(
-        id="c", title="T", kind="configuration", when="W", why_it_helps="Y", verify=["V"],
+        id="r", title="T", kind="runtime", when="W", why_it_helps="Y", verify=["V"],
         prerequisites=["P"], risks=["R"], side_effects=["S"], rollback="B",
         example_command="renice --priority 10 -p {pid}",
     )
@@ -102,16 +102,22 @@ def test_advice_has_no_command() -> None:
         advice(example_command="renice --priority 10 -p {pid}")
 
 
-def test_configuration_needs_a_safe_example_and_a_rollback() -> None:
-    assert configuration().example_command == "renice --priority 10 -p {pid}"
+def test_runtime_changes_need_a_safe_example_and_a_rollback() -> None:
+    assert runtime().example_command == "renice --priority 10 -p {pid}"
     with pytest.raises(ValidationError, match="rollback"):
-        configuration(rollback=None)
+        runtime(rollback=None)
     with pytest.raises(ValidationError, match="example command"):
-        configuration(example_command=None)
+        runtime(example_command=None)
     with pytest.raises(ValidationError, match="unsafe example command"):
-        configuration(example_command="sysctl -w vm.swappiness=10")
+        runtime(example_command="sysctl -w vm.swappiness=10")
     with pytest.raises(ValidationError, match="prerequisites, risks and side effects"):
-        configuration(risks=[])
+        runtime(risks=[])
+
+
+def test_an_action_cannot_be_labelled_as_a_different_kind_of_change() -> None:
+    """renice adjusts a running process; it cannot be presented as a configuration change."""
+    with pytest.raises(ValidationError, match="renice is a runtime change, not a configuration change"):
+        runtime(kind="configuration")
 
 
 def test_disruptive_actions_are_prose_only() -> None:
@@ -128,7 +134,7 @@ def test_unknown_findings_are_about_evidence_only() -> None:
     with pytest.raises(ValidationError, match="no measurements"):
         variant(statuses=("unknown",), understand=Understand(meaning=["M"], measured=["load_1.mean"]))
     with pytest.raises(ValidationError, match="restoring evidence"):
-        variant(statuses=("unknown",), resolve=Resolve(summary="S", actions=[configuration()]))
+        variant(statuses=("unknown",), resolve=Resolve(summary="S", actions=[runtime()]))
     assert variant(statuses=("unknown",), resolve=Resolve(summary="S", actions=[advice()]))
 
 

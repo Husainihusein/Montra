@@ -183,7 +183,7 @@ CPU_CONTENTION = Variant(
             Action(
                 id="lower-priority",
                 title="Lower the CPU priority of a non-urgent process",
-                kind="configuration",
+                kind="runtime",
                 when="A process you identified is not urgent (for example a batch job) and competes with work that must stay responsive.",
                 why_it_helps=(
                     "A higher nice value tells the scheduler to favour other runnable tasks while CPUs "
@@ -196,11 +196,12 @@ CPU_CONTENTION = Variant(
                     "Only the process's owner or root can change its priority.",
                 ],
                 risks=[
+                    "The change applies to the running process immediately; there is no confirmation or trial run.",
                     "The process takes longer to finish, and anything waiting for its result is delayed too.",
                     "Lowering the priority of the wrong process, such as part of a database or web server, slows down the service you meant to protect.",
                 ],
                 side_effects=[
-                    "The change lasts until the process exits. The next run of the same job starts at its usual priority.",
+                    "This is a temporary adjustment to one running process, not a configuration change: nothing is saved, and the next run of the same job starts at its usual priority.",
                     "Nice affects CPU scheduling only. It does not change the process's disk or memory use.",
                 ],
                 rollback=(

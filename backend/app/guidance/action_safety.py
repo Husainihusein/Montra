@@ -1,7 +1,16 @@
-"""Rules for the example commands shown with configuration-changing actions.
+"""Rules for the example commands shown with actions that change the system.
+
+Two kinds of action may show an example command, and each allowed program belongs to exactly
+one of them, so an action cannot be labelled less disruptive than it is:
+
+- runtime: adjusts something already running (e.g. a process's scheduling priority). It takes
+  effect at once and is lost when that process exits; nothing is written to configuration;
+- configuration: a persistent change that survives a restart. No program is allowed for it
+  yet; one is added, with its own narrow rule, when guidance first needs it.
 
 These commands change the system, so they are held to a stricter standard than the read-only
-lesson commands (app/learning/safety.py, which this module does not change or relax):
+lesson commands (app/learning/safety.py, which this module does not change or relax). Montra
+never runs them:
 
 - the UI shows them as examples only, with no copy button, next to their purpose,
   prerequisites, risks, side effects, rollback and verification;
@@ -18,6 +27,8 @@ Their programs are not on this allowlist, so a disruptive command cannot pass by
 import re
 import shlex
 from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Literal
 
 from app.learning.safety import FORBIDDEN_CHARACTERS, OPERATORS, PLACEHOLDER
 
@@ -26,6 +37,8 @@ ACTION_PLACEHOLDERS: dict[str, str] = {
     "pid": "the process ID you identified in the investigation steps",
 }
 PLACEHOLDER_TOKEN = "PLACEHOLDER_{}"
+
+CommandKind = Literal["runtime", "configuration"]
 
 
 def _renice(args: list[str]) -> str | None:
@@ -40,14 +53,21 @@ def _renice(args: list[str]) -> str | None:
     return None
 
 
-# Program -> argument check. Add a program only with a rule as narrow as the use needs.
-ALLOWED_ACTION_PROGRAMS: dict[str, Callable[[list[str]], str | None]] = {
-    "renice": _renice,
+@dataclass(frozen=True)
+class ActionProgram:
+    kind: CommandKind
+    check: Callable[[list[str]], str | None]
+
+
+# Program -> its kind and argument check. Add a program only with a rule as narrow as the use needs.
+ALLOWED_ACTION_PROGRAMS: dict[str, ActionProgram] = {
+    # Changes a running process's priority until it exits; no configuration file is touched.
+    "renice": ActionProgram("runtime", _renice),
 }
 
 
-def action_command_problems(template: str) -> list[str]:
-    """Why an action's example command is not allowed, or [] if it is."""
+def action_command_problems(template: str, kind: CommandKind) -> list[str]:
+    """Why an action's example command is not allowed for an action of this kind, or [] if it is."""
     if FORBIDDEN_CHARACTERS & set(template):
         return [f"contains forbidden characters {sorted(FORBIDDEN_CHARACTERS & set(template))}"]
     problems: list[str] = []
@@ -76,10 +96,12 @@ def action_command_problems(template: str) -> list[str]:
     program, *args = tokens
     if program == "sudo":
         return [*problems, "uses sudo (mark the action needs_root instead)"]
-    check = ALLOWED_ACTION_PROGRAMS.get(program)
-    if check is None:
+    allowed = ALLOWED_ACTION_PROGRAMS.get(program)
+    if allowed is None:
         return [*problems, f"program {program!r} is not on the action allowlist"]
-    problem = check(args)
+    if allowed.kind != kind:
+        problems.append(f"{program} is a {allowed.kind} change, not a {kind} change")
+    problem = allowed.check(args)
     if problem:
         problems.append(f"{program}: {problem}")
     return problems
