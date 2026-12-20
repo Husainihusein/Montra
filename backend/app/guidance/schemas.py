@@ -236,7 +236,9 @@ class FindingGuide(ContentModel):
     rule_versions: list[int] = Field(min_length=1)
     # Bump when the guidance changes meaning; reported with every resolved guide.
     version: int = Field(ge=1)
-    # Every status the rule can report. Each must have a fallback variant (no check conditions).
+    # The statuses this guide covers, each with a fallback variant (no check conditions).
+    # Usually every status the rule can report; a guide may cover fewer while its content is
+    # written in batches, and findings with any other status get the lesson's guidance.
     statuses: list[Status] = Field(min_length=1)
     variants: list[Variant] = Field(min_length=1)
 

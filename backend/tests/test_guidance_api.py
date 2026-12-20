@@ -111,7 +111,7 @@ def test_guidance_for_high_load_with_idle_cpus(db_session: MagicMock) -> None:
     assert body["lesson_guidance"] is None
 
     stages = body["guidance"]
-    assert (stages["version"], stages["variant"]) == (1, "waiting-not-computing")
+    assert (stages["version"], stages["variant"]) == (2, "waiting-not-computing")
 
 
 def test_measurements_are_the_findings_own_observations(db_session: MagicMock) -> None:
