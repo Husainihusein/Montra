@@ -327,7 +327,7 @@ design, safety model and content rules are in
 ## Database (data tier): Implemented
 
 - PostgreSQL 18 in Docker Compose, data in the `montra_pgdata` volume,
-  listening on `localhost:5433`.
+  published on `127.0.0.1:5433` only (not reachable from other machines).
 - Schema managed by Alembic (`backend/alembic/`):
   - `0001` creates `servers` (not yet used by the API).
   - `0002` creates `metric_snapshots`: one row per snapshot, `timestamp` is
@@ -579,9 +579,8 @@ Known architectural debt and limitations, none of which blocks local use:
 
 - **Security for deployment.** No authentication: `POST /api/v1/metrics`
   accepts any snapshot from anyone who can reach the backend. Safe only while
-  the backend listens on localhost (Uvicorn's default). Docker publishes
-  PostgreSQL's port on all interfaces; it is password-protected, but binding it
-  to `127.0.0.1` would be safer on shared networks.
+  the backend listens on localhost (Uvicorn's default). PostgreSQL is
+  published on `127.0.0.1:5433` only.
 - **Agent.** The backend URL is a constant in `agent/api_client.py`, so the
   agent runs on the backend's machine; failed sends are dropped, with no retry
   or buffer.

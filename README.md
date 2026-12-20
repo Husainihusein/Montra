@@ -303,9 +303,8 @@ curl -s 'http://127.0.0.1:8000/api/v1/metrics/series?hostname=web-01&metric=cpu_
 
 - **Local, single-user, no authentication.** `POST /api/v1/metrics` accepts snapshots from
   anyone who can reach it. Keep the backend bound to `127.0.0.1` (Uvicorn's default) and
-  do not expose it to a network. Docker publishes PostgreSQL's port 5433 on all
-  interfaces by default; it is password-protected, but for a machine on a shared network
-  bind it to localhost (`"127.0.0.1:5433:5432"` in `compose.yaml`).
+  do not expose it to a network. PostgreSQL is published on `127.0.0.1:5433` only
+  (`compose.yaml`), so other machines cannot reach it.
 - **No production build setup.** The frontend relies on Vite's development proxy; serving
   `frontend/dist` needs same-origin hosting or backend CORS, neither of which is set up.
 - **One host at a time in the UI.** The dashboard shows the most recently reporting host;
@@ -322,5 +321,8 @@ curl -s 'http://127.0.0.1:8000/api/v1/metrics/series?hostname=web-01&metric=cpu_
   `9p` filesystem whose waits are not counted as iowait on 6.x kernels.
 - **Guidance coverage:** every status of every current rule has guidance. Findings stored
   by older rule versions (for example `memory.swap` v1) show the lesson's status guidance
-  instead. The lessons index page (`/learn`) is a placeholder; lessons are reached from
+  instead. When a finding names several interfaces, command cards show the marked
+  example `eth0` instead of a real interface; on a machine where eth0 exists but is not
+  the interface behind the guidance, the example can point to the wrong one (known
+  improvement). The lessons index page (`/learn`) is a placeholder; lessons are reached from
   findings or by URL.

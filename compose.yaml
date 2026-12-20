@@ -10,7 +10,7 @@ services:
       POSTGRES_USER: montra
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - montra_pgdata:/var/lib/postgresql
     healthcheck:
