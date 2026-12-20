@@ -19,14 +19,15 @@ export default defineConfig(({ mode }) => ({
     proxy: {
       '/api': 'http://127.0.0.1:8000',
     },
-    // Tests compare frontend constants with the backend's schemas.py, read with ?raw. Vite only
-    // serves files inside the frontend, so the test server is allowed that one file as well;
+    // Tests compare frontend constants with backend schema files, read with ?raw. Vite only
+    // serves files inside the frontend, so the test server is allowed those files as well;
     // the dev server keeps Vite's default.
     ...(mode === 'test' && {
       fs: {
         allow: [
           searchForWorkspaceRoot(import.meta.dirname),
           path.resolve(import.meta.dirname, '../backend/app/investigations/schemas.py'),
+          path.resolve(import.meta.dirname, '../backend/app/learning/schemas.py'),
         ],
       },
     }),

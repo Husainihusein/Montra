@@ -154,6 +154,8 @@ export interface EvidenceRef {
 }
 
 export interface Finding {
+  /** The stored finding's database id: how its guidance is requested. */
+  id: number
   rule_id: string
   rule_version: number
   category: FindingCategory
@@ -323,3 +325,152 @@ interface MetricSeriesBase {
 export type MetricSeriesResponse =
   | (MetricSeriesBase & { resolution: "raw"; bucket_seconds: null; points: RawSeriesPoint[] })
   | (MetricSeriesBase & { resolution: "bucketed"; bucket_seconds: number; points: BucketSeriesPoint[] })
+
+// --- Lessons (backend/app/learning/schemas.py) ---
+
+export type LessonCategory = "basics" | "evidence" | "cpu" | "memory" | "disk" | "network"
+
+/** A command's placeholder, filled with a finding's subject (e.g. the device "sdd"). */
+export type PlaceholderKind = "device" | "mount" | "interface"
+
+export interface EnvironmentNote {
+  environment: "linux" | "wsl2" | "virtual-machine" | "container"
+  note: string
+}
+
+export interface OutputField {
+  field: string
+  meaning: string
+  look_for: string | null
+}
+
+/** A read-only Linux command from a lesson. Checked against the backend's read-only allowlist. */
+export interface LessonCommand {
+  id: string
+  /** The command, with {device}, {mount} or {interface} where a finding's subject goes. */
+  template: string
+  purpose: string
+  /** Debian/Ubuntu package that provides it when it is not installed by default. */
+  package: string | null
+  needs_root: boolean
+  /** Written by hand to illustrate a typical result; not output from this machine. */
+  example_output: string
+  output_fields: OutputField[]
+  look_for: string[]
+  healthy_looks_like: string
+  environment_notes: EnvironmentNote[]
+  placeholders: PlaceholderKind[]
+}
+
+export interface LessonLink {
+  key: string
+  version: number
+  title: string
+  category: LessonCategory
+  summary: string
+}
+
+// --- Guidance (GET /api/v1/investigations/{id}/findings/{finding_id}/guidance;
+//     backend/app/guidance/responses.py) ---
+
+/** advice: no change to the system. runtime: a temporary change to something running.
+ * configuration: a persistent change. disruptive: interrupts work; never given as a command. */
+export type ActionKind = "advice" | "runtime" | "configuration" | "disruptive"
+
+/** A confirmed measurement: one of the finding's own observations. */
+export interface MeasuredValue {
+  key: string
+  metric: string | null
+  label: string
+  value: number | string | null
+  unit: string | null
+  aggregation: Aggregation
+}
+
+export interface ResolvedTerm {
+  term: string
+  definition: string
+  lesson: string
+}
+
+/** Another finding of the same investigation, with its stored status. */
+export interface RelatedFinding {
+  finding_id: number
+  rule_id: string
+  title: string
+  status: InvestigationStatus
+}
+
+/** A read-only lesson command. `values` holds the finding's subject for its placeholders,
+ * when the backend found exactly one safe value; others stay placeholders. */
+export interface ResolvedCommand {
+  lesson: string
+  command: LessonCommand
+  values: Partial<Record<PlaceholderKind, string>>
+}
+
+export interface Reading {
+  if_you_see: string
+  it_could_mean: string
+  next: string | null
+}
+
+export interface ResolvedStep {
+  id: string
+  why: string
+  command: ResolvedCommand
+  readings: Reading[]
+}
+
+/** A possible cause, never a conclusion: always with ways to confirm or rule it out. */
+export interface Hypothesis {
+  statement: string
+  confirm: string[]
+  rule_out: string[]
+}
+
+export interface ResolvedAction {
+  id: string
+  title: string
+  kind: ActionKind
+  /** The situation the action is for. */
+  when: string
+  why_it_helps: string
+  prerequisites: string[]
+  risks: string[]
+  side_effects: string[]
+  rollback: string | null
+  verify_commands: ResolvedCommand[]
+  verify: string[]
+  /** Runtime and configuration actions only. An example: never copied, never run. */
+  example_command: string | null
+  /** Placeholder in example_command -> what the learner must identify and put there. */
+  placeholders: Record<string, string>
+  needs_root: boolean
+}
+
+export interface GuidedStages {
+  version: number
+  variant: string
+  understand: { meaning: string[]; measured: MeasuredValue[] }
+  learn: { focus: string[]; terms: ResolvedTerm[]; lessons: LessonLink[]; related_findings: RelatedFinding[] }
+  investigate: ResolvedStep[]
+  interpret: { hypotheses: Hypothesis[]; limitations: string[] }
+  resolve: { summary: string; actions: ResolvedAction[] } | null
+}
+
+export interface FindingGuidance {
+  investigation_id: number
+  finding_id: number
+  rule_id: string
+  rule_version: number
+  status: InvestigationStatus
+  /** The investigated window. Commands run today describe the present, not this window. */
+  window_start: string
+  window_end: string
+  current_state_note: string
+  lesson: LessonLink | null
+  /** null when no guidance exists for this rule version; lesson_guidance is shown instead. */
+  guidance: GuidedStages | null
+  lesson_guidance: string | null
+}

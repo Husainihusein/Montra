@@ -11,6 +11,8 @@ import type { InvestigationResponse } from "@/api/types"
  * references were dropped, status_counts recounted, overall_status recomputed with engine
  * 1.2.0's rule, and metric_coverage cut to two entries.
  *
+ * Finding ids are the real database ids (from GET /api/v1/investigations/2 and /3).
+ *
  * Typed as an object literal, so TypeScript reports any field the frontend types lack or do
  * not expect: this keeps them aligned with the backend.
  */
@@ -162,6 +164,7 @@ export const REAL_INVESTIGATION: InvestigationResponse = {
           "note": "investigation window"
         }
       ],
+      "id": 14,
       "rule_id": "evidence.coverage",
       "rule_version": 1,
       "category": "evidence",
@@ -259,6 +262,7 @@ export const REAL_INVESTIGATION: InvestigationResponse = {
           "note": "148 samples"
         }
       ],
+      "id": 16,
       "rule_id": "cpu.load",
       "rule_version": 1,
       "category": "cpu",
@@ -373,6 +377,7 @@ export const REAL_INVESTIGATION: InvestigationResponse = {
           "note": "0 samples"
         }
       ],
+      "id": 29,
       "rule_id": "memory.pressure",
       "rule_version": 1,
       "category": "memory",
@@ -474,6 +479,7 @@ export const REAL_INVESTIGATION: InvestigationResponse = {
           "note": "filesystem and its block device"
         }
       ],
+      "id": 23,
       "rule_id": "disk.io_activity",
       "rule_version": 1,
       "category": "disk",
@@ -521,6 +527,7 @@ export const REAL_INVESTIGATION: InvestigationResponse = {
           "note": "filesystem and its block device"
         }
       ],
+      "id": 36,
       "rule_id": "disk.inodes",
       "rule_version": 1,
       "category": "disk",
@@ -602,6 +609,7 @@ export const REAL_INVESTIGATION: InvestigationResponse = {
           "note": null
         }
       ],
+      "id": 26,
       "rule_id": "network.errors_drops",
       "rule_version": 1,
       "category": "network",

@@ -101,7 +101,7 @@ describe("investigation types against a real backend response", () => {
     expect(Object.keys(REAL_INVESTIGATION.status_counts).sort()).toEqual(["critical", "info", "ok", "unknown", "warning"])
     for (const finding of REAL_INVESTIGATION.findings) {
       expect(Object.keys(finding).sort()).toEqual(
-        ["category", "evidence_refs", "lesson_key", "observations", "reasoning", "rule_id", "rule_version", "status", "summary", "title"].sort(),
+        ["category", "evidence_refs", "id", "lesson_key", "observations", "reasoning", "rule_id", "rule_version", "status", "summary", "title"].sort(),
       )
       for (const check of finding.reasoning) {
         expect(Object.keys(check).sort()).toEqual(["description", "id", "metric", "operator", "passed", "threshold", "value"])
