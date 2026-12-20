@@ -185,7 +185,8 @@ GET /api/v1/metrics/series?hostname=web-01&metric=cpu_iowait_percent&metric=disk
   order without sorting.
 - **Frontend:** `getMetricSeries` and `useMetricSeries` (60 s stale time,
   not infinite: a late snapshot can still land in a past window, because
-  timestamps come from the agent's clock).
+  timestamps come from the agent's clock). Investigation pages use it for
+  evidence charts; see [Investigation visualisation](#investigation-visualisation-implemented).
 - **Tests:** pure rules, compiled SQL and the endpoint need no database.
   `tests/integration/` runs the SQL on PostgreSQL when
   `MONTRA_TEST_DATABASE_URL` is set, only after four checks identify a
@@ -279,7 +280,9 @@ POST /api/v1/investigations
 
 ## Frontend (presentation tier): Implemented
 
-- React + TypeScript + Vite in `frontend/`; a single dashboard page.
+- React + TypeScript + Vite in `frontend/`: the dashboard, the investigation
+  history and investigation pages (`/investigations`, `/investigations/:id`),
+  and lesson pages.
 - Layers: `api/` (typed fetch client) → `hooks/` (TanStack Query polling:
   off / 5 / 10 / 30 s) → `components/` (display only). Components never call
   `fetch` directly.
@@ -303,6 +306,169 @@ POST /api/v1/investigations
 - In development, Vite proxies `/api` to the backend, so no CORS is needed.
   **Planned:** a production setup (same-origin hosting or backend CORS) and a
   hosts endpoint for multi-host selection.
+
+## Investigation visualisation: Implemented
+
+Each health finding on `/investigations/:id` shows how the measurements it
+cites changed over time, in a section titled **How the measurements
+changed**, between *What Montra measured* and *How Montra decided*. It reads
+stored metrics through the [metric series API](#metric-series-api-implemented)
+and never changes them: no backend change, migration or new dependency.
+
+### Responsibilities
+
+Pure modules (`frontend/src/lib/`) decide what to draw; components draw it;
+only one component fetches.
+
+| Piece | Role |
+|---|---|
+| `evidence-charts.ts` | Which metrics a finding charts, its cited snapshots, the three ranges and their windows, the request (`max_points` 1000), snapshot lookup by id, grouping into charts, the URL helper `rangeSearch`, the fallback gap limit, the sample-count difference |
+| `series-chart-data.ts` | API response → chart rows: raw or bucket rows plus "break" rows in gaps, missing-value reasons, isolated values, the largest value |
+| `series-format.ts` | Values and y axes by the unit the API reports (%, GB, MB/s, IOPS, none), time ticks by span, durations |
+| `EvidenceCharts` (`components/investigations/charts/evidence-charts.tsx`) | The container and the only part that fetches: calls `useMetricSeries`, picks the state, orders and groups metrics, finds the cited snapshot, passes plain data down |
+| `MetricSeriesChart` | Presentational: one chart (one unit, at most three lines), caption, legend, marker, gaps, tooltip |
+| `ChartRangeControl` | Presentational: the range links |
+| `SeriesDataTable` | The chart's text alternative, built only when opened |
+| `chart-states.tsx` | `ChartSkeleton`, `ChartError` (Retry optional), `ChartNotice` |
+| `series-style.ts` | Each line's colour and dash pattern; the shared missing-value wording |
+
+`FindingDetail` stays presentational: it takes an optional `charts` node and
+renders the section only when given one. `InvestigationView` builds
+`<EvidenceCharts>` for the selected finding, reading `?range=` with
+`parseChartRange` and building range links with `rangeSearch`.
+
+### Which metrics a finding charts
+
+- `chartableMetrics` takes the `metric` of every `series` and `snapshot`
+  evidence reference, in order, without repeats, at most 8 (the API's
+  limit). A snapshot reference counts even without a series reference for
+  its metric: the disk I/O finding cites its peak on the derived
+  `disk_iops`, which then gets a line.
+- Only metrics the series API offers (`isSeriesMetric`) are charted.
+  Per-interface network counters (`network_interfaces`) and unknown names
+  are left out. A finding with nothing to chart makes no request and shows a
+  note: per-interface counters can't be charted yet, or (unknown findings,
+  which record no references) no measurements were recorded.
+- Metrics are drawn in the finding's order (the hook sorts them for its
+  cache key, so the response is alphabetical) and grouped by unit, one y axis
+  per chart, never two. A unit with more than three metrics is split into
+  further charts (`chartGroups`), so the three series colours never repeat;
+  no rule cites more than three today. Charts of one finding share a Recharts
+  `syncId`, so their tooltips move together.
+- **Cited snapshots are matched by `snapshot_id` only.** `locateSnapshot`
+  returns *found* (with the stored value, possibly null), *missing* or
+  *bucketed*; a snapshot's timestamp is never used to place a marker, only to
+  centre the snapshot range. Found: a ring, a label with the stored value
+  (e.g. `#1315 · 9.98 IOPS`) and a dashed time line; found without a value:
+  the time line only; missing: a note that it isn't in this range (e.g. a
+  peak outside the investigation window); bucketed: never marked, and the
+  note offers *Show around snapshot #N*.
+
+### Drawing the series
+
+- **Raw:** one row per snapshot; lines are straight between points, so they
+  never overshoot a measured value.
+- **Bucketed:** the bucket average is a line at the bucket's midpoint, and
+  lowest to highest is a faint band (a Recharts range `Area`). The tooltip and
+  table show each bucket's average, range and "N of M expected snapshots"
+  (`max(1, floor(bucket length / 6 s))`, so a shorter last bucket expects
+  fewer).
+- **Missing values are never filled in.** A null breaks the line and reads
+  "Not recorded"; an empty bucket breaks it and reads "No snapshots". A
+  value with no neighbouring value is drawn as a dot, since a line needs two
+  points. An empty range shows "No snapshots in this range" across the plot,
+  so an empty axis never reads as zero. The caption says when only some
+  snapshots recorded a metric ("recorded in 378 of 436 snapshots").
+- **Gaps come from the API's `gaps`**, the same rules as the investigation
+  engine, never guessed from intervals. Each is hatched and labelled "No
+  data" when wide enough, and a break row inside it stops the line. In
+  bucketed data a break is added only for gaps at least one bucket long (a
+  gap that long can fall across two non-empty buckets); shorter gaps stay
+  shaded and show in bucket counts. The x axis always spans the whole
+  requested window, so edge gaps show as shaded space.
+- **Truncated gap lists:** the API lists at most 500 gaps. When
+  `gaps_truncated` is set on raw data, lines also break wherever snapshots
+  are further apart than the investigation's own `gap_factor` (from its
+  stored `limits`, default 3) × the expected interval, and the caption says
+  only the longest are shaded.
+
+### Ranges, URL and caching
+
+| `?range=` | Window |
+|---|---|
+| *(absent)* | The investigation window, its stored strings passed through unchanged (microseconds included) |
+| `context` | One window length added on each side, never past page-load time and never ending before the investigation does; the investigation window is shaded inside it |
+| `snapshot` | ±5 minutes around the first cited snapshot with a time (about 100 snapshots, so raw); offered only when there is one |
+
+- Range choices are links, like finding and category choices: each is a
+  history entry and Back returns to the previous range. `rangeSearch` keeps
+  `?category=` and `?finding=`; finding and category links build a fresh
+  query string, so they clear the range and each finding opens on its own
+  window. An unknown range, or one the finding doesn't offer, means the
+  investigation window.
+- Page-load time is captured once, so windows and query keys don't change on
+  re-render. Query keys, the 60 s stale time and the sorted metric list are
+  A4's: revisiting a finding or range is served from the cache.
+- `useMetricSeries` takes an optional `retry`; evidence charts pass
+  `retryUnlessClientError`: 4xx answers are final (no retry, no Retry
+  button), network and server errors are retried twice and then offer Retry.
+  The app-wide rule is unchanged.
+- While a new range loads, the hook keeps the previous range's data as a
+  placeholder; the container shows a skeleton instead, so a previous range
+  is never shown under the new one.
+- In the investigation window, a note reports when the window now holds a
+  different number of snapshots than the investigation used (snapshots that
+  arrived after it ran). A 404 says the host's stored metrics are no longer
+  available; a chart error never hides the rest of the finding.
+
+### Accessibility, theme and layout
+
+- Identity never rests on colour alone: each line slot has a colour and a dash
+  pattern (solid, dashed, dotted) named in the legend, and line-end labels
+  on wider screens. The marker is a ring with a text label.
+- Each chart is a `<figure>` whose caption gives the metrics, unit, range,
+  resolution, snapshot and gap counts, coverage and what happened to the cited
+  snapshot. Legend entries are toggle buttons (`aria-pressed`) and one line
+  always stays visible. The tooltip works with the mouse and, through
+  Recharts' accessibility layer, the arrow keys; it finds its row by index and
+  keeps `filterNull` off, so it still shows in gaps and empty buckets.
+- "Show data table" lists every snapshot or bucket and every listed gap, with
+  the same "Not recorded" / "No snapshots" wording.
+- Series colours: `--chart-1` blue, `--chart-2` orange, `--chart-3` aqua,
+  stepped for light and dark and validated as a set with the dataviz palette
+  validator on the chart surface (all pairs: colour-blind ΔE ≥ 12.6, normal
+  vision ≥ 19.4). Light orange and aqua are below 3:1 on white, which is why
+  every chart also has labels, a caption and a table. Text uses text colours,
+  never series colours; gaps use hatching and the window band a flat tint.
+- Charts are `h-48`, `h-60` from `lg`. Below Tailwind's `sm` breakpoint the
+  legend alone names lines, so the plot keeps the full width. A marker near
+  either edge puts its label on the inner side. The range links wrap.
+
+### Tests and verification
+
+- **Unit (lib):** `evidence-charts.test.ts` (34), `series-chart-data.test.ts`
+  (23), `series-format.test.ts` (26), `chart-palette.test.ts` (16, recomputes
+  the validator's colour checks from `index.css`), `query-client.test.ts` (9).
+- **Components:** `metric-series-chart.test.tsx` (31: line breaks at gaps,
+  hatching, nulls, isolated dots, marker found / missing / same timestamp
+  but different id / bucketed, bands, caption, legend, narrow layout, data
+  table, keyboard tooltip including visibility in gaps), `chart-states`
+  (4), `chart-range-control` (1).
+- **Container:** `evidence-charts.test.tsx` (21: exact request, states,
+  retries per error type, ranges, placeholder never shown, zoom link and
+  Back from the cache, metric order).
+- **Page:** `investigation-page.test.tsx` "Measurement charts" (8). The API
+  mock answers `/api/v1/metrics/series` from `test/series-fixture.ts`: real
+  responses recorded for the fixture investigation's four windows, hostname
+  replaced; any other request gets a 400, so tests never get invented data.
+  Edge cases use the builders in `test/series-fixtures.ts`.
+- Key tests were checked by breaking the code they guard (matching by
+  timestamp, nulls as 0, bucket break rule, retry rule, placeholder data,
+  tooltip visibility) and confirming they fail.
+- The page was checked in a headless browser against local data, desktop and
+  mobile, light and dark: raw, bucketed (a 1-hour investigation with
+  context), zoom by snapshot id, a real reporting gap with missing values,
+  finding navigation, tooltips, the data table, console errors and overflow.
 
 ## Communication between components
 
