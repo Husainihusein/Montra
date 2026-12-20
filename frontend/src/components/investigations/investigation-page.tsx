@@ -1,10 +1,11 @@
 import { ArrowLeft, CircleAlert, SearchX, Unplug } from "lucide-react"
-import { useEffect, useRef, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { Link, useParams, useSearchParams } from "react-router"
 
 import { isNotFound } from "@/api/client"
 import { isUnreachable } from "@/api/investigations"
 import type { FindingCategory, InvestigationResponse } from "@/api/types"
+import { EvidenceCharts } from "@/components/investigations/charts/evidence-charts"
 import { EvidenceQuality } from "@/components/investigations/evidence-quality"
 import { FindingDetail } from "@/components/investigations/finding-detail"
 import { FindingList } from "@/components/investigations/finding-list"
@@ -12,6 +13,7 @@ import { InvestigationHeader } from "@/components/investigations/investigation-h
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useInvestigation } from "@/hooks/use-investigations"
+import { parseChartRange, rangeSearch } from "@/lib/evidence-charts"
 import { defaultFinding, evidenceFinding, HEALTH_CATEGORIES, healthFindings } from "@/lib/findings"
 
 /** A positive whole number from the URL, or undefined (then nothing is requested). */
@@ -23,7 +25,7 @@ function parseId(value: string | undefined): number | undefined {
 
 const CATEGORIES = new Set<string>(HEALTH_CATEGORIES.map((category) => category.value))
 
-/** /investigations/:id — one stored investigation, with ?finding= and ?category= in the URL. */
+/** /investigations/:id — one stored investigation, with ?finding=, ?category= and ?range= in the URL. */
 export function InvestigationPage() {
   const id = parseId(useParams().id)
   const query = useInvestigation(id)
@@ -82,6 +84,8 @@ function InvestigationView({ investigation }: { investigation: InvestigationResp
   const category = categoryParam && CATEGORIES.has(categoryParam) ? (categoryParam as FindingCategory) : undefined
   const visible = category ? findings.filter((finding) => finding.category === category) : findings
   const selected = visible.find((finding) => finding.rule_id === params.get("finding")) ?? defaultFinding(visible)
+  // Captured once, so chart windows (and their cache keys) don't move while the page is open.
+  const [loadTimeMs] = useState(() => Date.now())
 
   // Move focus to the detail only after the user picks a finding (not on first load).
   const headingRef = useRef<HTMLHeadingElement>(null)
@@ -93,6 +97,8 @@ function InvestigationView({ investigation }: { investigation: InvestigationResp
     }
   }, [selected?.rule_id])
 
+  // Finding and category links build a fresh query string, so they also clear ?range=: each
+  // finding opens on its own investigation window.
   function hrefFor({ finding, category: next }: { finding?: string; category?: FindingCategory }) {
     const search = new URLSearchParams()
     if (next) search.set("category", next)
@@ -121,7 +127,22 @@ function InvestigationView({ investigation }: { investigation: InvestigationResp
               onSelect={() => (userSelected.current = true)}
             />
           </section>
-          {selected && <FindingDetail key={selected.rule_id} finding={selected} headingRef={headingRef} />}
+          {selected && (
+            <FindingDetail
+              key={selected.rule_id}
+              finding={selected}
+              headingRef={headingRef}
+              charts={
+                <EvidenceCharts
+                  investigation={investigation}
+                  finding={selected}
+                  range={parseChartRange(params.get("range"), selected)}
+                  rangeHref={(range) => rangeSearch(params, range)}
+                  loadTimeMs={loadTimeMs}
+                />
+              }
+            />
+          )}
         </div>
       )}
     </>

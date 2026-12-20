@@ -25,7 +25,8 @@ export function formatSeriesValue(value: number | null, unit: string | null): st
     case null:
       return plainNumber(value)
     case "IOPS":
-      return `${plainNumber(value, 1)} IOPS`
+      // Two decimals for small rates, so 9.975 reads 9.98 (as the finding's evidence rounds it).
+      return `${plainNumber(value, Math.abs(value) < 100 ? 2 : 1)} IOPS`
     default:
       // inodes, cpus and any unit added later: the number and the unit as the API named it.
       return `${plainNumber(value)} ${unit}`

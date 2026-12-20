@@ -49,8 +49,11 @@ export function EvidenceCharts({ investigation, finding, range, rangeHref, loadT
   if (chartableMetrics(finding).length === 0) {
     return (
       <ChartNotice>
-        This finding has no metric series to chart. Its evidence, such as per-interface network counters, is listed
-        under where the evidence comes from.
+        {finding.category === "network"
+          ? "Per-interface network counters can't be charted yet. The interfaces and values this finding used are listed under where the evidence comes from."
+          : finding.evidence_refs.length === 0
+            ? "This finding recorded no measurements to chart."
+            : "This finding cites no metric series that can be charted. Its evidence is listed under where the evidence comes from."}
       </ChartNotice>
     )
   }
@@ -106,7 +109,13 @@ function SeriesCharts({
     () => toChartData(response, { fallbackGapSeconds: fallbackGapSeconds(investigation, response) }),
     [response, investigation],
   )
-  const groups = useMemo(() => chartGroups(response.metrics), [response])
+  // The hook sorts metrics for its cache key, so the response lists them alphabetically; draw
+  // them in the finding's own order instead (the order sets each line's colour and dash).
+  const groups = useMemo(() => {
+    const order: string[] = chartableMetrics(finding)
+    const rank = (name: string) => (order.includes(name) ? order.indexOf(name) : order.length)
+    return chartGroups([...response.metrics].sort((a, b) => rank(a.name) - rank(b.name)))
+  }, [response, finding])
   const targets = snapshotTargets(finding)
   const difference = sampleDifference(response, investigation, range)
   const band =

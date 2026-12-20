@@ -8,7 +8,8 @@ describe("formatSeriesValue", () => {
     [3.21, "GB", "3.2 GB"],
     [0.025, "MB/s", "25.00 KB/s"],
     [12.3456, "MB/s", "12.35 MB/s"],
-    [9.98, "IOPS", `${(10).toLocaleString()} IOPS`], // one decimal at most: 9.98 → 10
+    [9.975, "IOPS", `${(9.98).toLocaleString()} IOPS`], // two decimals below 100, as the evidence rounds
+    [1234.56, "IOPS", `${(1234.6).toLocaleString()} IOPS`],
     [2.2, null, (2.2).toLocaleString()],
     [1_250_000, "inodes", `${(1_250_000).toLocaleString()} inodes`],
     [8, "cpus", "8 cpus"],

@@ -142,8 +142,26 @@ describe("requests", () => {
     renderCharts(finding("network.errors_drops"))
 
     expect(fetchMock).not.toHaveBeenCalled()
-    expect(screen.getByText(/This finding has no metric series to chart/)).toBeInTheDocument()
+    expect(screen.getByText(/Per-interface network counters can't be charted yet/)).toBeInTheDocument()
     expect(screen.queryByRole("navigation", { name: "Time range" })).toBeNull()
+  })
+
+  it("says an unknown finding recorded nothing to chart, without blaming network counters", () => {
+    const { fetchMock } = mockSeries(() => jsonResponse(windowResponse()))
+    renderCharts({ ...DISK, status: "unknown", evidence_refs: [] })
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(screen.getByText("This finding recorded no measurements to chart.")).toBeInTheDocument()
+  })
+
+  it("draws metrics in the finding's order, not the alphabetical order of the response", async () => {
+    // The hook sorts metrics for its cache key, so the API lists disk_iops before disk_write_iops.
+    mockSeries(() => jsonResponse(windowResponse({ metrics: [...IOPS].reverse() })))
+    renderCharts()
+    const legend = await screen.findByRole("group", { name: "Lines shown" })
+    expect(within(legend).getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "Disk write operations (solid line)",
+      "Disk operations (read + write) (dashed line)",
+    ])
   })
 
   it("serves a finding seen before from the cache instead of fetching again", async () => {

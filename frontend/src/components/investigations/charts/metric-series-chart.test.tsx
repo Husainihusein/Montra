@@ -150,6 +150,17 @@ describe("snapshot marker", () => {
     expect(Number(ring.getAttribute("cy"))).toBeCloseTo(Math.min(...lineYs), 1)
   })
 
+  it("puts the label on the inner side of a marker near the edge of the chart", async () => {
+    const atEnd = rawSeries(every6s([10, 20, 30, 57], "cpu_usage_percent", 444), { endSeconds: 20 })
+    const target = peakAt(447, atEnd.points[3].timestamp)
+    const { container } = await renderChart(atEnd, { snapshot: { target, location: locateSnapshot(atEnd, target) } })
+
+    const label = [...container.querySelectorAll(".recharts-label")].find((text) => text.textContent?.startsWith("#447"))!
+    const ring = container.querySelector(".evidence-snapshot-marker circle")!
+    expect(label.getAttribute("text-anchor")).toBe("end")
+    expect(Number(label.getAttribute("x"))).toBeLessThan(Number(ring.getAttribute("cx")))
+  })
+
   it("does not mark another snapshot that has the cited timestamp", async () => {
     // The ref says #999 at the time of #446: same time, different id, so nothing is marked.
     const target = peakAt(999, points[2].timestamp)
@@ -246,6 +257,8 @@ describe("tooltip", () => {
     // Recharts re-creates the wrapper as the tooltip appears, so look it up each time.
     const tooltip = () => container.querySelector<HTMLElement>(".recharts-tooltip-wrapper")
     await waitFor(() => expect(tooltip()?.textContent).not.toBe(""))
+    // Visible, not just rendered: Recharts hides a tooltip whose values are all null by default.
+    expect(tooltip()!.style.visibility).toBe("visible")
     return tooltip()!
   }
 
@@ -341,6 +354,18 @@ describe("legend", () => {
     const dashes = [...container.querySelectorAll(".recharts-line-curve")].map((path) => path.getAttribute("stroke-dasharray"))
     expect(dashes).toEqual([null, "6 4", "1.5 3"])
     expect(container.querySelector(".evidence-end-labels")?.textContent).toBe("Disk read opera…Disk write oper…Disk operations…")
+  })
+
+  it("on a narrow screen, names lines in the legend only, leaving the plot the full width", async () => {
+    const wide = window.matchMedia
+    window.matchMedia = ((query: string) => ({ ...wide(query), matches: query === "(max-width: 639px)" })) as typeof window.matchMedia
+    try {
+      const { container } = await renderChart(response)
+      expect(container.querySelector(".evidence-end-labels")).toBeNull()
+      expect(within(screen.getByRole("group", { name: "Lines shown" })).getAllByRole("button")).toHaveLength(3)
+    } finally {
+      window.matchMedia = wide
+    }
   })
 
   it("hides and shows a line, and keeps its colour when others are hidden", async () => {

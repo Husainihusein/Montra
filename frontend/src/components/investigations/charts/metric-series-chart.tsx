@@ -17,6 +17,7 @@ import type { DotItemDotProps, TooltipContentProps } from "recharts"
 
 import type { SeriesMetricInfo } from "@/api/types"
 import { ChartContainer, type ChartConfig } from "@/components/ui/chart"
+import { useMediaQuery } from "@/hooks/use-media-query"
 import type { SnapshotLocation, SnapshotTarget } from "@/lib/evidence-charts"
 import { formatClockTime, formatDateTime } from "@/lib/format"
 import { metricLabel } from "@/lib/metric-catalog"
@@ -102,12 +103,19 @@ export function MetricSeriesChart({ data, metrics, unit, snapshot, snapshotActio
   const formatTime = timeTickFormatter(data.domain[1] - data.domain[0])
   const hasValues = data.rows.some((row) => visible.some((name) => rowValue(row, name) !== null))
   const multi = metrics.length > 1
+  // Below Tailwind's sm breakpoint the legend alone names the lines: end labels would need a
+  // wide right margin and squeeze the plot to half the screen.
+  const narrow = useMediaQuery("(max-width: 639px)")
+  const endLabels = multi && !narrow
   const config = Object.fromEntries(
     metrics.map((metric, slot) => [metric.name, { label: metricLabel(metric.name), color: seriesStyle(slot).color }]),
   ) satisfies ChartConfig
 
   const marked = snapshot && names.includes(snapshot.target.metric) && !hidden.has(snapshot.target.metric) ? snapshot : undefined
   const markedTime = marked?.location.status === "found" ? Date.parse(marked.location.point.timestamp) : undefined
+  // Near either edge the label goes on the inner side of the ring, so it isn't cut off.
+  const markedAt = markedTime === undefined ? 0.5 : (markedTime - data.domain[0]) / (data.domain[1] - data.domain[0])
+  const labelPosition = markedAt > MARKER_EDGE ? "left" : markedAt < 1 - MARKER_EDGE ? "right" : "top"
 
   function toggle(name: string) {
     setHidden((current) => {
@@ -161,7 +169,7 @@ export function MetricSeriesChart({ data, metrics, unit, snapshot, snapshotActio
         <ComposedChart
           data={plotRows}
           syncId={syncId}
-          margin={{ top: 16, right: multi ? 112 : 16, bottom: 0, left: 0 }}
+          margin={{ top: 16, right: endLabels ? 112 : 16, bottom: 0, left: 0 }}
         >
           <CartesianGrid vertical={false} stroke="var(--chart-grid)" />
           <XAxis
@@ -190,6 +198,9 @@ export function MetricSeriesChart({ data, metrics, unit, snapshot, snapshotActio
           <Tooltip
             cursor={{ stroke: "var(--muted-foreground)", strokeWidth: 1 }}
             isAnimationActive={false}
+            // Recharts drops null values and hides a tooltip left with none: that would hide it
+            // exactly in gaps and empty buckets, where it explains what is missing.
+            filterNull={false}
             content={(props) => <SeriesTooltip {...props} data={data} metrics={metrics} hidden={hidden} />}
           />
 
@@ -260,14 +271,14 @@ export function MetricSeriesChart({ data, metrics, unit, snapshot, snapshotActio
               strokeWidth={2}
               label={{
                 value: `#${marked.target.snapshotId} · ${formatSeriesValue(marked.location.value, unit)}`,
-                position: "top",
+                position: labelPosition,
                 offset: 10,
                 fontSize: 11,
                 fill: "var(--foreground)",
               }}
             />
           )}
-          {multi && <EndLabels rows={plotRows} names={visible} />}
+          {endLabels && <EndLabels rows={plotRows} names={visible} />}
           {!hasValues && <EmptyOverlay text={data.samples === 0 ? "No snapshots in this range" : "No recorded values in this range"} />}
         </ComposedChart>
       </ChartContainer>
@@ -276,6 +287,9 @@ export function MetricSeriesChart({ data, metrics, unit, snapshot, snapshotActio
     </figure>
   )
 }
+
+/** Share of the x axis beyond which a marker's label moves to the inner side. */
+const MARKER_EDGE = 0.85
 
 function listNames(names: string[]): string {
   if (names.length <= 1) return names.join("")

@@ -8,15 +8,24 @@ import type { Finding, InvestigationResponse } from "@/api/types"
 import { InvestigationPage } from "@/components/investigations/investigation-page"
 import { jsonResponse, makeFinding, makeInvestigation } from "@/test/fixtures"
 import { REAL_INVESTIGATION } from "@/test/investigation-fixture"
+import { seriesFixtureResponse } from "@/test/series-fixture"
 
 type Answer = () => Response | Promise<Response>
+
+/** Real recorded series for the fixture investigation; a 400 for anything not recorded. */
+function recordedSeries(url: URL): Response {
+  const response = seriesFixtureResponse(url)
+  return response ? jsonResponse(response) : jsonResponse({ detail: `No recorded series for ${url.search}` }, 400)
+}
 
 function mockApi({
   get = () => jsonResponse(REAL_INVESTIGATION),
   create = () => jsonResponse(makeInvestigation({ id: 99 }), 201),
-}: { get?: Answer; create?: Answer } = {}) {
+  series = recordedSeries,
+}: { get?: Answer; create?: Answer; series?: (url: URL) => Response | Promise<Response> } = {}) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const url = String(input)
+    if (url.startsWith("/api/v1/metrics/series?")) return series(new URL(url, "http://localhost"))
     if (url === "/api/v1/investigations" && init.method === "POST") return create()
     if (/^\/api\/v1\/investigations\/\d+$/.test(url)) return get()
     if (url.startsWith("/api/v1/investigations")) return jsonResponse([])
@@ -26,6 +35,11 @@ function mockApi({
   return {
     fetchMock,
     posts: () => fetchMock.mock.calls.filter(([, init]) => init?.method === "POST"),
+    seriesRequests: () =>
+      fetchMock.mock.calls
+        .map(([input]) => String(input))
+        .filter((url) => url.startsWith("/api/v1/metrics/series?"))
+        .map((url) => new URL(url, "http://localhost").searchParams),
     gets: () => fetchMock.mock.calls.filter(([url, init]) => /\/investigations\/\d+$/.test(String(url)) && init?.method !== "POST"),
   }
 }
@@ -353,6 +367,99 @@ describe("Findings and selection", () => {
   })
 })
 
+describe("Measurement charts", () => {
+  const charts = () => within(screen.getByRole("region", { name: "How the measurements changed" }))
+  const chartsLoaded = () => screen.findByRole("region", { name: "How the measurements changed" })
+
+  it("charts the selected finding over the investigation window, marking its cited snapshot", async () => {
+    const api = mockApi()
+    renderAt("/investigations/2?finding=cpu.load")
+
+    // load_1 (no unit) and CPU usage (%) differ in unit, so they get a chart each.
+    await waitFor(() => expect(charts().getAllByRole("figure")).toHaveLength(2))
+    const [request] = api.seriesRequests()
+    expect(request.getAll("metric")).toEqual(["cpu_usage_percent", "load_1"])
+    expect([request.get("start"), request.get("end")]).toEqual(["2026-12-19T07:52:02.071201Z", "2026-12-19T08:07:02.071201Z"])
+    // Both charts describe the same window.
+    expect(charts().getAllByText(/^.*every snapshot · 148 of 150 expected snapshots · no reporting gaps$/)).toHaveLength(2)
+    expect(charts().getByTestId("snapshot-note")).toHaveTextContent("Snapshot #1393 (highest value in the window): 2.2 at")
+  })
+
+  it("keeps the range in the address alongside the finding, and Back returns to the previous range", async () => {
+    const api = mockApi()
+    renderAt("/investigations/2?finding=disk.io_activity")
+    await waitFor(() => expect(charts().getByTestId("snapshot-note")).toHaveTextContent("Snapshot #1315"))
+
+    await userEvent.click(charts().getByRole("link", { name: "Around snapshot #1315" }))
+    expect(location()).toBe("/investigations/2?finding=disk.io_activity&range=snapshot")
+    await waitFor(() => expect(api.seriesRequests()).toHaveLength(2))
+    expect([api.seriesRequests()[1].get("start"), api.seriesRequests()[1].get("end")]).toEqual(["2026-12-19T07:54:00.000Z", "2026-12-19T08:04:00.000Z"])
+    await waitFor(() => expect(charts().getByText(/99 of 100 expected snapshots/)).toBeInTheDocument())
+    expect(charts().getByTestId("snapshot-note")).toHaveTextContent("Snapshot #1315 (highest value in the window)")
+
+    await userEvent.click(screen.getByRole("button", { name: "Browser back" }))
+    expect(location()).toBe("/investigations/2?finding=disk.io_activity")
+    await waitFor(() => expect(charts().getByText(/148 of 150 expected snapshots/)).toBeInTheDocument())
+    expect(api.seriesRequests()).toHaveLength(2) // the window came from the cache
+  })
+
+  it("opens each finding on its own window: choosing a finding or category clears the range", async () => {
+    mockApi()
+    renderAt("/investigations/2?finding=cpu.load&range=context")
+    await waitFor(() => expect(charts().getByRole("link", { name: "With context" })).toHaveAttribute("aria-current", "true"))
+
+    await userEvent.click(findingsPanel().getByRole("link", { name: /No memory pressure/ }))
+    expect(location()).toBe("/investigations/2?finding=memory.pressure")
+    expect(charts().getByRole("link", { name: "Investigation window" })).toHaveAttribute("aria-current", "true")
+
+    await userEvent.click(charts().getByRole("link", { name: "With context" }))
+    expect(location()).toBe("/investigations/2?finding=memory.pressure&range=context")
+    await userEvent.click(within(findingsPanel().getByRole("group", { name: "Filter by category" })).getByRole("link", { name: /CPU/ }))
+    expect(location()).toBe("/investigations/2?category=cpu")
+  })
+
+  it("keeps the category and finding when the range changes", async () => {
+    mockApi()
+    renderAt("/investigations/2?category=cpu&finding=cpu.load")
+    await userEvent.click(await screen.findByRole("link", { name: "With context" }))
+    expect(location()).toBe("/investigations/2?category=cpu&finding=cpu.load&range=context")
+  })
+
+  it("reads an unknown range, or one the finding doesn't offer, as the investigation window", async () => {
+    const api = mockApi()
+    renderAt("/investigations/2?finding=memory.pressure&range=nonsense")
+    await waitFor(() => expect(api.seriesRequests()).toHaveLength(1))
+    expect(api.seriesRequests()[0].get("start")).toBe("2026-12-19T07:52:02.071201Z")
+    expect(charts().getByRole("link", { name: "Investigation window" })).toHaveAttribute("aria-current", "true")
+  })
+
+  it("shows a snapshot outside the investigation window as not in the data, without marking anything", async () => {
+    // The fixture's memory.pressure cites #446 at 06:28:16, before its 07:52–08:07 window.
+    mockApi()
+    renderAt("/investigations/2?finding=memory.pressure")
+    await chartsLoaded()
+    expect(await charts().findByTestId("snapshot-note")).toHaveTextContent("Snapshot #446 (highest value in the window) isn't in the data for this range")
+  })
+
+  it("requests nothing for a finding with no metric series, and says why", async () => {
+    const api = mockApi()
+    renderAt("/investigations/2?finding=network.errors_drops")
+    await chartsLoaded()
+    expect(await charts().findByText(/Per-interface network counters can't be charted yet/)).toBeInTheDocument()
+    expect(api.seriesRequests()).toHaveLength(0)
+  })
+
+  it("keeps the rest of the finding readable when the series can't be loaded", async () => {
+    mockApi({ series: () => jsonResponse({ detail: "No metric snapshots found for host 'montra-dev'." }, 404) })
+    renderAt("/investigations/2?finding=cpu.load")
+    await chartsLoaded()
+
+    expect(await charts().findByRole("alert")).toHaveTextContent("Stored metrics for host montra-dev are no longer available.")
+    expect(screen.getByRole("region", { name: "How Montra decided" })).toBeInTheDocument()
+    expect(screen.getByRole("region", { name: "Where the evidence comes from" })).toBeInTheDocument()
+  })
+})
+
 describe("Finding detail", () => {
   it("separates the conclusion, measurements, conditions, unavailable evidence and evidence sources", async () => {
     mockApi()
@@ -362,6 +469,7 @@ describe("Finding detail", () => {
     expect(within(article).getAllByRole("region").map((section) => section.getAttribute("aria-label"))).toEqual([
       "Conclusion",
       "What Montra measured",
+      "How the measurements changed",
       "How Montra decided",
       "Unavailable evidence",
       "Where the evidence comes from",

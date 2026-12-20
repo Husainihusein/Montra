@@ -17,14 +17,17 @@ interface FindingDetailProps {
   finding: Finding
   /** Receives focus when the user selects a finding, so keyboard and mobile users land here. */
   headingRef?: Ref<HTMLHeadingElement>
+  /** The finding's measurements over time (EvidenceCharts), shown after the measured values. */
+  charts?: ReactNode
 }
 
 /**
- * One finding, in clearly separate parts: the conclusion, the measurements, the rule's
- * conditions, any unavailable evidence, and where the evidence comes from. Everything shown
- * comes from the finding itself.
+ * One finding, in clearly separate parts: the conclusion, the measurements, how they changed
+ * over time, the rule's conditions, any unavailable evidence, and where the evidence comes from.
+ * Everything else shown comes from the finding itself; the charts, which fetch stored metrics,
+ * are passed in by the page so this component stays presentational.
  */
-export function FindingDetail({ finding, headingRef }: FindingDetailProps) {
+export function FindingDetail({ finding, headingRef, charts }: FindingDetailProps) {
   const involvesCorrelation =
     finding.observations.some((observation) => observation.aggregation === "correlation") ||
     finding.reasoning.some((check) => check.id.startsWith("correlation."))
@@ -51,6 +54,15 @@ export function FindingDetail({ finding, headingRef }: FindingDetailProps) {
         <ObservationsTable observations={finding.observations} />
         {involvesCorrelation && <p className="text-xs text-muted-foreground">{CORRELATION_NOTE}</p>}
       </Section>
+
+      {charts && (
+        <Section
+          title="How the measurements changed"
+          caption="The stored measurements over time. Gaps and missing values are shown as they are, never filled in."
+        >
+          {charts}
+        </Section>
+      )}
 
       <Section
         title="How Montra decided"
