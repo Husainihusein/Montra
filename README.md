@@ -1,48 +1,88 @@
 # Montra
 
-Montra is a Linux-first infrastructure monitoring platform. A small agent on
-each Linux machine reports CPU, memory, disk and network metrics to a FastAPI
-backend, which stores them in PostgreSQL and serves them to a web dashboard.
+Montra is a Linux-first monitoring and investigation platform. A small Python agent
+reports a machine's CPU, memory, disk and network metrics to a FastAPI backend, which
+stores them in PostgreSQL and serves a React dashboard. On request, a deterministic
+investigation engine analyses a time window of stored metrics and explains what it found,
+and Guided Investigation turns each finding into step-by-step, evidence-based guidance
+with read-only Linux commands and lessons.
 
-## Current status
+Montra **never runs commands or changes the monitored machine**. It shows what it
+measured, what that could mean, and what a person could check or do next.
 
-Implemented:
+## Objectives
 
-- **Agent** (`agent/`): collects a snapshot every ~6 seconds with `psutil`,
-  prints it, and sends it to the backend with UTC timestamps. Besides CPU,
-  memory, disk and network usage it reports evidence for investigations:
-  load average, CPU user/system/iowait/steal, swap usage and activity, disk
-  I/O and inodes for `/`, and per-interface network errors and drops. A
-  metric the system can't provide is sent as `null`, never `0`.
-- **Backend** (`backend/`): FastAPI with SQLAlchemy 2.x and Alembic.
-  Stores snapshots in PostgreSQL and serves the latest snapshot and history.
-  A deterministic **investigation engine** analyses one host's stored history
-  over a time window with CPU, memory, disk and network rules and stores the
-  findings.
-- **Database**: PostgreSQL 18 in Docker Compose, schema managed by Alembic
-  migrations.
-- **Frontend** (`frontend/`): React dashboard with live-updating stat tiles,
-  charts and a light/dark theme. The **Investigations** page starts
-  investigations and lists recent ones; each result page shows the stored
-  overall status, evidence quality, and every finding's measurements, rule
-  conditions (Yes / No / Not evaluated) and any evidence that was unavailable.
+- Show the health of a Linux machine at a glance, with history.
+- Explain problems from stored evidence, with every conclusion traceable to the
+  measurements and rule conditions behind it.
+- Teach: help someone new to Linux operations understand a finding, check it on the
+  machine with safe commands, and decide what to do.
 
-Planned (not implemented):
+## MVP capabilities
 
-- Server registration and multi-host selection (needs a hosts endpoint)
-- Time-range queries for long histories
-- Alerts and notifications
-- Authentication
+| Area | What works today |
+|---|---|
+| **Monitoring agent** | One snapshot about every 6 s: CPU usage and time breakdown (user, system, iowait, steal), load average, memory and swap (usage and activity), disk space, inodes and I/O for `/`, network throughput and per-interface errors and drops. Unavailable metrics are sent as `null`, never `0`. |
+| **Dashboard** (`/`) | Stat tiles, CPU / memory / network / disk charts and recent samples for the most recently reporting host; time range (last 100 / 300 / 1000 samples) and refresh interval; light and dark theme; loading, empty and backend-unreachable states. |
+| **Investigations** (`/investigations`) | Start an investigation for a host, scope (all, CPU, memory, disk, network) and window (5 min to 24 h); history of past investigations. |
+| **Investigation results** (`/investigations/:id`) | Overall status and evidence quality, findings by category, each with measurements, rule conditions, evidence references and charts of the measurements over the window. |
+| **Guided Investigation** | Per-finding guidance in five stages: Understand, Learn, Investigate, Interpret, Resolve. See [docs/guided-investigation.md](docs/guided-investigation.md). |
+| **Lessons** (`/learn/:key`) | 14 lessons covering the concepts behind every rule, with terms, read-only commands and how to read their output. |
+
+## Supported environment
+
+- **Monitored machines:** Linux. Developed and verified on WSL2 (kernel 6.x). Physical
+  machines, virtual machines and containers are supported with the limitations listed
+  under [Known limitations](#known-limitations).
+- **Montra itself:** runs locally for one user. The backend, agent and frontend run as
+  processes on the developer's machine and PostgreSQL in Docker. There is no production
+  deployment, authentication or multi-user support yet.
 
 ## Technology stack
 
+Versions are the ones installed and tested in this repository.
+
 | Area | Technology |
 |------|------------|
-| Agent | Python 3, psutil, standard-library `urllib` |
-| Backend | Python 3, FastAPI, Uvicorn, Pydantic, SQLAlchemy 2.x, Alembic, psycopg 3 |
+| Agent | Python 3.14, psutil 7.2, standard-library `urllib` |
+| Backend | Python 3.14, FastAPI 0.168, Uvicorn 0.57, Pydantic 2.14, SQLAlchemy 2.1, Alembic 1.20, psycopg 3.3 |
 | Database | PostgreSQL 18 (Docker Compose) |
-| Frontend | React, TypeScript, Vite, Tailwind CSS v4, shadcn/ui, Recharts, Lucide, TanStack Query |
-| Testing | pytest (backend), unittest (agent), Vitest + React Testing Library (frontend) |
+| Frontend | React 19.3, TypeScript 6.0, Vite 8.4, React Router 8.5, Tailwind CSS 4.3, shadcn/ui (Radix), Recharts 3.8, TanStack Query 5, Lucide |
+| Testing | pytest 9 (backend), unittest (agent), Vitest 5 + React Testing Library (frontend), ESLint 10 |
+
+`backend/requirements.txt` and `frontend/package.json` hold the version ranges; the agent
+needs only `psutil`. Older Python versions have not been tested.
+
+## Architecture in brief
+
+```text
+ Linux machine                Montra backend (one process)               Browser
+┌──────────────┐   POST     ┌──────────────────────────────┐   JSON   ┌────────────────┐
+│ agent        │  snapshot  │ FastAPI modular monolith     │  /api/*  │ React + Vite   │
+│ (psutil)     ├───────────►│  metrics, metric_series,     │◄────────►│  dashboard     │
+└──────────────┘  every ~6s │  thresholds                  │          │  investigations│
+                            │  investigations (13 rules)   │          │  guidance      │
+                            │  guidance (five stages)      │          │  lessons       │
+                            │  learning (lessons, safety)  │          └────────────────┘
+                            └──────────────┬───────────────┘
+                                           │ SQL (psycopg 3)
+                                  ┌────────▼────────┐
+                                  │ PostgreSQL 18   │
+                                  │ (Docker volume) │
+                                  └─────────────────┘
+```
+
+Metrics become findings, and findings get guidance, like this:
+
+1. The agent stores a snapshot every ~6 s (`POST /api/v1/metrics`).
+2. An investigation reads one host's snapshots in a time window, runs 13 deterministic
+   rules and stores the findings (status, measurements, rule conditions, evidence).
+3. When a finding is opened, the guidance module picks a pre-written variant from the
+   stored finding alone (rule, status and rule conditions) and fills it with that
+   finding's measurements, lessons and read-only commands. Nothing is generated.
+
+See [docs/architecture.md](docs/architecture.md) for the full architecture and
+[docs/guided-investigation.md](docs/guided-investigation.md) for the guidance design.
 
 ## Project structure
 
@@ -51,33 +91,33 @@ montra/
 ├── agent/
 │   ├── system_info.py        # Collects snapshots and runs the monitoring loop
 │   ├── api_client.py         # Sends snapshots to the backend (HTTP POST)
-│   ├── linux_metrics.py      # Investigation metrics; rate helpers; per-metric fault isolation
+│   ├── linux_metrics.py      # Investigation metrics, rate helpers, per-metric fault isolation
 │   └── test_*.py             # unittest tests
 ├── backend/
 │   ├── app/
-│   │   ├── main.py           # FastAPI application, GET / and GET /health
-│   │   ├── metrics.py        # Metrics API: models, POST, GET latest/history
+│   │   ├── main.py           # FastAPI application, GET / and GET /health, routers
+│   │   ├── metrics.py        # Metrics API: POST a snapshot, GET latest / history
 │   │   ├── metric_series/    # GET series: one host's metrics over a window (raw or bucketed)
 │   │   ├── thresholds.py     # Health thresholds and investigation limits (single source of truth)
-│   │   ├── investigations/   # Evidence, rules, engine, storage and API for investigations
-│   │   ├── models.py         # SQLAlchemy tables (metric_snapshots, servers)
+│   │   ├── investigations/   # Evidence, 13 rules, engine, storage and API
+│   │   ├── learning/         # Lessons (content/), command safety allowlist, lessons API
+│   │   ├── guidance/         # Guided Investigation: content/, model, selection, resolver, API
+│   │   ├── models.py         # SQLAlchemy tables
 │   │   └── database.py       # DATABASE_URL, engine, sessions, get_db()
 │   ├── alembic/              # Database migrations (0001–0005)
-│   ├── alembic.ini
 │   ├── tests/                # pytest tests (no database needed)
 │   │   └── integration/      # opt-in tests against a dedicated PostgreSQL test database
 │   └── requirements.txt
-├── frontend/
+├── frontend/                 # React app; see frontend/README.md
 │   ├── src/
-│   │   ├── api/              # Typed API client
-│   │   ├── hooks/            # TanStack Query hooks (polling)
-│   │   ├── lib/              # Formatting, thresholds, chart data
-│   │   ├── components/       # Dashboard, investigations, layout, theme, shadcn/ui
-│   │   └── index.css         # Tailwind + light/dark theme tokens
-│   ├── package.json
+│   │   ├── api/              # Typed API client, one function per endpoint
+│   │   ├── hooks/            # TanStack Query hooks
+│   │   ├── lib/              # Formatting, status, chart and evidence helpers
+│   │   └── components/       # dashboard, investigations, guidance, learn, theme, ui
 │   └── vite.config.ts        # Includes the /api dev proxy to the backend
 ├── docs/
-│   └── architecture.md       # Architecture decisions
+│   ├── architecture.md       # Architecture and decisions
+│   └── guided-investigation.md  # Guided Investigation design and content rules
 ├── compose.yaml              # PostgreSQL service
 ├── .env.example              # Template for .env (database password)
 └── README.md
@@ -85,23 +125,24 @@ montra/
 
 ## Prerequisites
 
-- Linux (or WSL2)
-- Python 3.10 or newer, with the `venv` module
-- Node.js 20 or newer, with npm
-- Docker with Docker Compose (for the database)
+- Linux or WSL2
+- Python 3 with the `venv` module (developed and tested with Python 3.14)
+- Node.js 22.12 or newer (Vitest requires it; Vite alone needs 20.19+), with npm
+- Docker with Docker Compose, for PostgreSQL
 
 ## Running Montra locally
 
 Start the pieces in this order, each in its own terminal.
 
-### 1. Database
+### 1. Environment and database
 
 ```bash
-cp .env.example .env   # then set a real password in .env
-docker compose up -d
+cp .env.example .env   # then replace change_me with a strong password
+docker compose up -d   # PostgreSQL 18 on localhost:5433, data in the montra_pgdata volume
+docker compose ps      # wait until the service is "healthy"
 ```
 
-PostgreSQL listens on `localhost:5433`.
+`.env` is ignored by Git. Compose refuses to start if `POSTGRES_PASSWORD` is missing.
 
 ### 2. Backend
 
@@ -111,16 +152,16 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 
-# The backend and Alembic read the connection from DATABASE_URL (never from files).
+# The backend and Alembic read the connection only from DATABASE_URL.
+# Use the password from .env; it is never stored in code or config files.
 export DATABASE_URL='postgresql+psycopg://montra:<password>@localhost:5433/montra'
 
 alembic upgrade head            # create or update the tables
-uvicorn app.main:app --reload   # http://127.0.0.1:8000, docs at /docs
+uvicorn app.main:app --reload   # http://127.0.0.1:8000, interactive docs at /docs
 ```
 
-A database whose `servers` table existed before Alembic was introduced is
-first marked as being at revision `0001` with `alembic stamp 0001`; see
-`docs/architecture.md`.
+A database whose `servers` table existed before Alembic was introduced is first marked
+as being at revision `0001` with `alembic stamp 0001`; see `docs/architecture.md`.
 
 ### 3. Agent
 
@@ -132,6 +173,9 @@ pip install psutil
 python system_info.py           # Ctrl+C to stop
 ```
 
+The agent sends to `http://127.0.0.1:8000/api/v1/metrics` (`METRICS_URL` in
+`agent/api_client.py`), so it runs on the same machine as the backend.
+
 ### 4. Frontend
 
 ```bash
@@ -140,32 +184,21 @@ npm install
 npm run dev                     # http://localhost:5173
 ```
 
-In development Vite forwards `/api/...` to the backend on port 8000, so the
-backend needs no CORS configuration.
+In development Vite forwards `/api/...` to the backend on port 8000, so the backend needs
+no CORS configuration.
 
-## API endpoints
+### 5. Open the application
 
-| Method | Path | Description |
-|--------|------|-------------|
-| GET | `/` | Application information |
-| GET | `/health` | API liveness check (does not check the database) |
-| POST | `/api/v1/metrics` | Store a snapshot from the agent → `202 {"status": "accepted", "hostname": ...}` |
-| GET | `/api/v1/metrics/latest?hostname=` | Newest snapshot (optionally for one host); `404` if none |
-| GET | `/api/v1/metrics/history?limit=&hostname=` | Newest `limit` snapshots (default 100, max 1000), oldest first |
-| GET | `/api/v1/metrics/series?hostname=&metric=&metric=&start=&end=&max_points=` | One host's metrics over `[start, end)` (timezone required, at most 7 days, 1–8 metrics, `max_points` 10–2000, default 500): the actual snapshots when they fit, otherwise fixed-length buckets with avg/min/max; reporting gaps listed, missing values `null`; `404` for an unknown host |
-| GET | `/api/v1/thresholds` | Health thresholds: `{"cpu": {"warning": 75, "critical": 90}, "memory": ..., "disk": ...}` |
-| POST | `/api/v1/investigations` | Investigate a host: `{"hostname", "scope": "all"\|"cpu"\|"memory"\|"disk"\|"network", "window_minutes": 5–1440 (15), "window_end"?}` → `201` with findings; `404` for an unknown host |
-| GET | `/api/v1/investigations?hostname=&limit=` | Recent investigations, newest first (summaries; default 20, max 100) |
-| GET | `/api/v1/investigations/{id}` | One investigation with all findings, most severe first; `404` if missing |
+| URL | What |
+|---|---|
+| <http://localhost:5173/> | Dashboard |
+| <http://localhost:5173/investigations> | Start and browse investigations |
+| <http://localhost:5173/learn/load-average> | A lesson (every finding links to its lessons) |
+| <http://127.0.0.1:8000/docs> | Interactive API documentation |
 
-Timestamps are ISO 8601 in UTC. Interactive documentation is at
-<http://127.0.0.1:8000/docs>.
-
-Metric series example (encode `+` in an offset as `%2B`, or use `Z`):
-
-```bash
-curl -s 'http://127.0.0.1:8000/api/v1/metrics/series?hostname=web-01&metric=cpu_usage_percent&metric=disk_iops&start=2026-12-19T10:00:00Z&end=2026-12-19T10:15:00Z'
-```
+The dashboard needs a few snapshots before charts appear. An investigation needs enough
+history for its window: with less than half the expected snapshots, findings are
+`unknown` rather than healthy.
 
 ## Running tests
 
@@ -185,13 +218,12 @@ npm run build       # production build into frontend/dist
 
 ### Optional: PostgreSQL integration tests
 
-`backend/tests/integration/` checks the metric series SQL on a real server.
-Without `MONTRA_TEST_DATABASE_URL` these tests are skipped. They only ever run
-against a **dedicated test database**, never Montra's own: the run stops
-unless the database name ends in `_test`, it differs from `DATABASE_URL`'s
-host/port/database, the server confirms a `_test` name, and the marker table
-below exists. Every test is rolled back, so even the test database keeps no
-rows. Set it up once:
+`backend/tests/integration/` checks the metric series SQL on a real server. Without
+`MONTRA_TEST_DATABASE_URL` these tests are skipped. They only ever run against a
+**dedicated test database**, never Montra's own: the run stops unless the database name
+ends in `_test`, it differs from `DATABASE_URL`'s host/port/database, the server confirms
+a `_test` name, and the marker table below exists. Every test is rolled back, so even the
+test database keeps no rows. Set it up once:
 
 ```bash
 docker compose exec postgres createdb -U montra montra_test
@@ -205,3 +237,90 @@ Then, from `backend/` (the tests apply the migrations to that database):
 MONTRA_TEST_DATABASE_URL='postgresql+psycopg://montra:<password>@localhost:5433/montra_test' \
   python -m pytest -m postgres
 ```
+
+## API endpoints
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/` | Application information |
+| GET | `/health` | API liveness check (does not check the database) |
+| POST | `/api/v1/metrics` | Store a snapshot from the agent → `202 {"status": "accepted", "hostname": ...}` |
+| GET | `/api/v1/metrics/latest?hostname=` | Newest snapshot (optionally for one host); `404` if none |
+| GET | `/api/v1/metrics/history?limit=&hostname=` | Newest `limit` snapshots (default 100, max 1000), oldest first |
+| GET | `/api/v1/metrics/series?hostname=&metric=&metric=&start=&end=&max_points=` | One host's metrics over `[start, end)` (timezone required, at most 7 days, 1–8 metrics, `max_points` 10–2000, default 500): the actual snapshots when they fit, otherwise fixed-length buckets with avg/min/max; reporting gaps listed, missing values `null`; `404` for an unknown host |
+| GET | `/api/v1/thresholds` | Health thresholds: `{"cpu": {"warning": 75, "critical": 90}, "memory": ..., "disk": ...}` |
+| POST | `/api/v1/investigations` | Investigate a host: `{"hostname", "scope": "all"\|"cpu"\|"memory"\|"disk"\|"network", "window_minutes": 5–1440 (15), "window_end"?}` → `201` with findings; `404` for an unknown host |
+| GET | `/api/v1/investigations?hostname=&limit=` | Recent investigations, newest first (summaries; default 20, max 100) |
+| GET | `/api/v1/investigations/{id}` | One investigation with all findings, most severe first; `404` if missing |
+| GET | `/api/v1/investigations/{id}/findings/{finding_id}/guidance` | Guided Investigation for one stored finding (five stages), or the lesson's status guidance when the finding has no guide; `404` if either is missing |
+| GET | `/api/v1/lessons` | Every lesson's latest version, in learning order |
+| GET | `/api/v1/lessons/{key}?version=` | One lesson, latest version by default; older versions stay available with `?version=N`; `404` if missing |
+
+Timestamps are ISO 8601 in UTC. Metric series example (encode `+` in an offset as `%2B`,
+or use `Z`):
+
+```bash
+curl -s 'http://127.0.0.1:8000/api/v1/metrics/series?hostname=web-01&metric=cpu_usage_percent&metric=disk_iops&start=2026-12-19T10:00:00Z&end=2026-12-19T10:15:00Z'
+```
+
+## Operations
+
+- **Collection interval:** each snapshot takes a 1 s CPU measurement, then the agent
+  waits 5 s (`COLLECTION_INTERVAL`), so about one snapshot every 6 s. Investigations
+  expect this 6 s interval (`INVESTIGATION_LIMITS`) and measure coverage against it.
+- **Agent connection:** the agent POSTs each snapshot with a 5 s timeout. A failed send is
+  printed (`[Backend] Could not reach backend: ...`) and that snapshot is dropped: there
+  is no retry or local buffer, so a backend outage becomes a gap in the history, which
+  investigations report as missing evidence. The agent keeps running and resumes sending
+  when the backend is back. Rates (throughput, swap and disk I/O, network errors) need two
+  readings, so the first snapshot after the agent starts has `null` rates.
+- **Data retention:** none yet. Snapshots and investigations are kept until deleted by
+  hand; nothing expires automatically. At one snapshot every 6 s that is about 14,400
+  rows per host per day.
+- **Persistence:** PostgreSQL data lives in the named Docker volume `montra_pgdata`, which
+  survives `docker compose down` and container recreation. `docker compose down -v`
+  **deletes the volume and all stored data**.
+- **Investigations are stored results.** An investigation never changes after it is
+  created; guidance is resolved from the stored finding each time it is opened, so it
+  reflects the current guidance content.
+
+### Troubleshooting
+
+| Symptom | Likely cause and fix |
+|---|---|
+| `docker compose up` fails with `POSTGRES_PASSWORD must be set in .env` | Create `.env` from `.env.example` and set a password. |
+| Port 5433 already in use | Another PostgreSQL or container uses it: stop it, or change the host port in `compose.yaml` and in `DATABASE_URL`. |
+| Backend error `DATABASE_URL is not set` | Export `DATABASE_URL` in the backend's terminal before `alembic` or `uvicorn`. |
+| `password authentication failed` | `DATABASE_URL`'s password differs from `.env`. The password is only applied when the volume is first created: changing `.env` later does not change it. |
+| API returns `500` and the log mentions a missing table or column | Run `alembic upgrade head`. |
+| Agent prints `Could not reach backend` | Start the backend on port 8000. |
+| Agent prints that a metric is unavailable | That metric is not provided in this environment (common in containers and WSL2); it is sent as `null` and its findings become `unknown`. |
+| Dashboard shows "Backend unreachable" | The backend is not running, or Vite's proxy cannot reach `127.0.0.1:8000`. |
+| Dashboard shows "No metrics yet" | The agent has not sent a snapshot yet. |
+| Investigation findings are mostly `unknown` | The window has too few snapshots: run the agent longer, or choose a shorter window. |
+
+## Known limitations
+
+- **Local, single-user, no authentication.** `POST /api/v1/metrics` accepts snapshots from
+  anyone who can reach it. Keep the backend bound to `127.0.0.1` (Uvicorn's default) and
+  do not expose it to a network. Docker publishes PostgreSQL's port 5433 on all
+  interfaces by default; it is password-protected, but for a machine on a shared network
+  bind it to localhost (`"127.0.0.1:5433:5432"` in `compose.yaml`).
+- **No production build setup.** The frontend relies on Vite's development proxy; serving
+  `frontend/dist` needs same-origin hosting or backend CORS, neither of which is set up.
+- **One host at a time in the UI.** The dashboard shows the most recently reporting host;
+  investigations can target any host by name. There is no host list or registration.
+- **Agent must run on the backend's machine** unless `METRICS_URL` is edited.
+- **No data retention, alerts or notifications.**
+- **What Montra measures:** disk metrics cover only the filesystem and block device holding
+  `/`. Network errors and drops are per interface (excluding `lo` and `veth*`, at most
+  16); network throughput is a total over all interfaces, loopback included, so local
+  traffic counts as both sent and received. Montra does not measure network latency, packet
+  loss on the path, or per-process resource use.
+- **Environment:** in containers, many host metrics are unavailable or describe the
+  container's view; on WSL2, the network card and disks are virtual, and `/mnt/c` is a
+  `9p` filesystem whose waits are not counted as iowait on 6.x kernels.
+- **Guidance coverage:** every status of every current rule has guidance. Findings stored
+  by older rule versions (for example `memory.swap` v1) show the lesson's status guidance
+  instead. The lessons index page (`/learn`) is a placeholder; lessons are reached from
+  findings or by URL.

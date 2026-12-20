@@ -10,8 +10,9 @@ marked **Planned** has not been implemented.
 │ Monitoring agent     │  Python + psutil, one per Linux machine
 └──────────┬───────────┘
            │ HTTP POST /api/v1/metrics (JSON, every ~6 s)
-┌──────────▼───────────┐        HTTP GET /api/v1/metrics/latest|history|series
+┌──────────▼───────────┐        HTTP JSON /api/v1/... (see below)
 │ Backend API          │◄──────────────────────────────────┐
+│ (modular monolith)   │                                    │
 │ FastAPI + SQLAlchemy │                                    │
 └──────────┬───────────┘                         ┌──────────┴───────────┐
            │ SQL (psycopg 3)                     │ Frontend dashboard   │
@@ -21,8 +22,26 @@ marked **Planned** has not been implemented.
 └──────────────────────┘
 ```
 
+The frontend reads metrics (`/metrics/latest`, `/history`, `/series`),
+thresholds, investigations, guidance and lessons; the agent only posts snapshots.
+
 The backend is the central component: the agent and the frontend talk only to
-it, and only it talks to the database.
+it, and only it talks to the database. This is a three-tier architecture
+(presentation: React; application: FastAPI; data: PostgreSQL), with a separate
+collection agent on each monitored machine.
+
+How metrics become findings, and findings get guidance:
+
+```text
+agent snapshot ──POST /api/v1/metrics──► metric_snapshots row
+                                              │
+POST /api/v1/investigations ──► evidence (one host, one window) ──► 13 pure rules
+                                              │
+                         investigations + investigation_findings rows (immutable)
+                                              │
+GET …/findings/{id}/guidance ──► guide for the finding's rule ──► first matching variant
+                                 ──► resolved with the finding's measurements and lessons
+```
 
 ## Modular monolith
 
@@ -41,10 +60,20 @@ Why this approach:
 
 **Current state:** `app/metrics.py` is the first feature module (its Pydantic
 models, conversion functions and endpoints, on one `APIRouter`), and
-`app/thresholds.py` the second. `app/investigations/`, `app/learning/` and
-`app/metric_series/` are packages with the same layering. `app/main.py` creates the application and
-includes the routers. Database setup lives in
-`app/database.py` and the SQLAlchemy tables in `app/models.py`.
+`app/thresholds.py` the second. `app/metric_series/`, `app/investigations/`,
+`app/learning/` and `app/guidance/` are packages with the same layering.
+`app/main.py` creates the application and includes the routers. Database setup
+lives in `app/database.py` and the SQLAlchemy tables in `app/models.py`.
+
+Module dependencies point one way:
+
+| Module | Depends on | Never depends on |
+|---|---|---|
+| `thresholds` | nothing | every other module |
+| `metrics`, `metric_series` | database, models (`metric_series` also thresholds) | investigations, learning, guidance |
+| `investigations` | database, models, metrics (window query), thresholds | learning, guidance |
+| `learning` | the status vocabulary from `investigations.schemas` only | investigation results, guidance, the database |
+| `guidance` | investigations (stored findings), learning (lessons, commands, terms), database (reads the stored investigation) | metrics; it never re-runs rules or writes |
 
 ## Monitoring agent: Implemented
 
@@ -114,7 +143,7 @@ includes the routers. Database setup lives in
 - **Thresholds** (`app/thresholds.py`) are the single source of truth for
   health limits (CPU 75/90 %, memory 80/90 %, disk 80/90 %; a value exactly
   on a limit counts as reaching it). `GET /api/v1/thresholds` serves them to
-  the dashboard, and `status_for()` will be used by the investigation engine,
+  the dashboard, and the disk space rule judges usage with the same `status_for()`,
   so the dashboard and investigation results always agree. They are defined
   in code, not the database, and need no database connection.
 - Sessions come from the `get_db()` dependency: one session per request,
@@ -193,7 +222,7 @@ GET /api/v1/metrics/series?hostname=web-01&metric=cpu_iowait_percent&metric=disk
   dedicated test database (name ends in `_test`, not `DATABASE_URL`'s
   target, server-reported name, marker table), each test rolled back.
 
-## Investigation engine: Implemented (API only)
+## Investigation engine: Implemented
 
 A deterministic, history-based analysis of one host over a time window, in
 the `app/investigations/` package. No AI, no agent diagnostics and no
@@ -229,7 +258,7 @@ POST /api/v1/investigations
   always shows how many findings were unknown.
 - **Statuses:** `critical` > `warning` > `info` (notable, not a problem) >
   `ok`, plus `unknown`.
-- **Rules (v1):** evidence coverage; CPU utilisation, load per logical CPU,
+- **Rules** (all version 1 except `memory.swap`, version 2): evidence coverage; CPU utilisation, load per logical CPU,
   iowait, user/system split, steal; memory pressure (usage is already
   measured from *available* memory, so cache is never counted; critical only
   with active swap-in) and swap; disk space, inodes, I/O activity (never a
@@ -241,13 +270,59 @@ POST /api/v1/investigations
   key, metric, aggregation, value, unit), `reasoning` (each check with value,
   operator, threshold and passed / failed / not evaluated), `evidence_refs`
   (series, peak snapshot, device, interface, time window) and a `lesson_key`.
-  Lesson text and read-only Linux commands live outside the engine (Phase 3);
-  named devices and interfaces in the references let lessons show the exact
-  command to run.
+  Lesson text and read-only Linux commands live outside the engine, in the
+  [learning layer](#learning-layer-implemented); named devices and interfaces in
+  the references let guidance show the exact command to run.
 - **Reproducible.** Each investigation stores `ENGINE_VERSION`, each finding
   its `rule_version`, and `evidence_summary` holds the limits used.
 - A rule that raises an exception is logged and reported as `unknown`; the
   rest of the investigation still completes.
+
+## Learning layer: Implemented
+
+`app/learning/` holds 14 lessons (`content/`), one per concept behind the rules
+(for example load average, memory, iowait and disk, network errors), served by
+`GET /api/v1/lessons` and `GET /api/v1/lessons/{key}`.
+
+- A lesson has a concept, why it matters, how Montra measures it, status
+  guidance for each status, terms, read-only commands with example output and
+  how to read it, environment notes (Linux, containers, WSL2, virtual machines)
+  and related lessons.
+- **Read-only commands only.** Every command template is checked against the
+  allowlist in `safety.py` when lessons load, so an unsafe command can never be
+  served: allowlisted programs with argument rules, no redirection, chaining,
+  substitution, variables or `sudo`, pipes only into `grep`, `head`, `tail` and
+  `sort`. Placeholders (`{device}`, `{mount}`, `{interface}`) are whole
+  arguments, and values for them are validated before the UI inserts them.
+- **Versions.** Lessons are versioned 1..N. The latest is served by default and
+  older versions stay available with `?version=N`, so a correction never
+  silently rewrites what an earlier version said.
+- Every rule's `lesson_key` and every lesson reference resolve; the tests check
+  both.
+
+## Guided Investigation: Implemented
+
+`app/guidance/` turns a stored finding into five stages (Understand, Learn,
+Investigate, Interpret, Resolve), served by
+`GET /api/v1/investigations/{id}/findings/{finding_id}/guidance`. The full
+design, safety model and content rules are in
+[guided-investigation.md](guided-investigation.md).
+
+- **Deterministic.** Content is pre-written per rule (`content/`), chosen by the
+  first variant whose condition (status and rule check outcomes) matches the
+  stored finding, and filled only with the finding's own measurements. The
+  same finding always gets the same response. No AI and no generated text.
+- **Separate from the engine and the lessons.** Guidance never changes a
+  finding and never re-runs a rule; it refers to lessons, commands and terms by
+  id. A guide covers specific rule versions; a finding from another version
+  gets the lesson's status guidance instead.
+- **Safe.** Copyable commands are only read-only lesson commands. Runtime
+  changes appear as non-copyable examples (only `renice` is allowed), and
+  disruptive actions are prose only. Montra has no endpoint that executes
+  anything.
+- **Validated at import.** The content model, references to lessons, commands
+  and terms, and action safety are checked when the module loads; tests run a
+  scenario through the real rules for every variant of every rule.
 
 ## Database (data tier): Implemented
 
@@ -280,9 +355,16 @@ POST /api/v1/investigations
 
 ## Frontend (presentation tier): Implemented
 
-- React + TypeScript + Vite in `frontend/`: the dashboard, the investigation
-  history and investigation pages (`/investigations`, `/investigations/:id`),
-  and lesson pages.
+- React + TypeScript + Vite in `frontend/`: the dashboard (`/`), the
+  investigation history and investigation pages (`/investigations`,
+  `/investigations/:id`) with Guided Investigation, and lesson pages
+  (`/learn/:key`). `/learn` itself is a placeholder; unknown paths show a
+  not-found page. Investigation and lesson pages are loaded on first visit.
+- Guided Investigation UI (`components/guidance/`): collapsible stages,
+  command cards (copy button only for read-only lesson commands, placeholders
+  filled from the finding or marked as examples) and action cards (examples
+  never copyable). Only two preferences are stored in `localStorage`: expand
+  all, and whether Technical evidence is open.
 - Layers: `api/` (typed fetch client) → `hooks/` (TanStack Query polling:
   off / 5 / 10 / 30 s) → `components/` (display only). Components never call
   `fetch` directly.
@@ -475,10 +557,50 @@ renders the section only when given one. `InvestigationView` builds
 | From | To | Protocol | Status |
 |------|----|----------|--------|
 | Monitoring agent | Backend | HTTP, JSON (`POST /api/v1/metrics`) | Implemented |
-| Frontend | Backend | HTTP, JSON (`GET /api/v1/metrics/...`, including `/series`) | Implemented |
+| Frontend | Backend | HTTP, JSON (`GET /api/v1/metrics/...` including `/series`, `/thresholds`) | Implemented |
+| Frontend | Backend | HTTP, JSON (`POST`/`GET /api/v1/investigations`, `GET …/findings/{id}/guidance`, `GET /api/v1/lessons/...`) | Implemented |
 | Backend | Database | PostgreSQL protocol (SQLAlchemy, psycopg 3) | Implemented |
 
 ## Not yet in scope
 
 Authentication, alerts and notifications, server registration, data
-retention, and containerizing the backend and frontend.
+retention, a production deployment (containerizing the backend and frontend,
+serving the built frontend), and CI/CD.
+
+## Architecture assessment
+
+The implementation matches the intended architecture: a modular monolith
+(one FastAPI process, feature modules with one-way dependencies), three tiers
+(React, FastAPI, PostgreSQL), a Linux-first Python agent, a deterministic
+investigation engine whose pure core has no database access, and read-only
+guidance that never executes anything.
+
+Known architectural debt and limitations, none of which blocks local use:
+
+- **Security for deployment.** No authentication: `POST /api/v1/metrics`
+  accepts any snapshot from anyone who can reach the backend. Safe only while
+  the backend listens on localhost (Uvicorn's default). Docker publishes
+  PostgreSQL's port on all interfaces; it is password-protected, but binding it
+  to `127.0.0.1` would be safer on shared networks.
+- **Agent.** The backend URL is a constant in `agent/api_client.py`, so the
+  agent runs on the backend's machine; failed sends are dropped, with no retry
+  or buffer.
+- **Hosts.** Hosts are identified by the hostname string in each snapshot. The
+  `servers` table exists but is unused, and there is no hosts endpoint, so the
+  dashboard shows only the most recently reporting host.
+- **Data growth.** No retention: snapshots accumulate (about 14,400 per host
+  per day). Queries stay fast through the host/time index, but storage grows
+  without bound.
+- **Frontend delivery.** No production serving setup (development proxy only),
+  and the main JavaScript bundle is about 850 kB minified (262 kB gzipped);
+  Vite warns above 500 kB.
+- **Duplicated contracts.** Frontend API types are written by hand to mirror
+  the backend models; recorded real responses in the tests keep them aligned,
+  but there is no generated client.
+- **Guidance content as code.** Guidance and lessons are Python modules, so
+  content changes need a code change and review. This is deliberate (content is
+  validated at import), but large files such as `guidance/content/disk.py`
+  are harder to edit than structured data files would be.
+- **Guide history.** Guides are not kept per version: an old finding is
+  explained with the current guidance text. Lessons, by contrast, keep old
+  versions.

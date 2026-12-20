@@ -16,16 +16,21 @@ npm run build       # production build into dist/
 
 | Path | Purpose |
 |------|---------|
-| `src/api/` | `types.ts` mirrors the backend response models (hand-written; `src/test/investigation-fixture.ts`, a trimmed real response, keeps the investigation types aligned); `client.ts` wraps `fetch` (`getJson`, `postJson`, `ApiError` with 422 field errors, `NetworkError`); `metrics.ts`, `thresholds.ts` and `investigations.ts` have one function per endpoint |
+| `src/api/` | `types.ts` mirrors the backend response models (hand-written; `src/test/investigation-fixture.ts`, a trimmed real response, keeps the investigation types aligned); `client.ts` wraps `fetch` (`getJson`, `postJson`, `ApiError` with 422 field errors, `NetworkError`); `metrics.ts`, `thresholds.ts`, `investigations.ts`, `guidance.ts` and `lessons.ts` have one function per endpoint |
 | `src/hooks/use-metrics.ts` | TanStack Query hooks: default host, latest snapshot, history (polling) |
 | `src/hooks/use-investigations.ts` | Investigation list, one investigation (cached for good: it never changes) and creation (never retried; refreshes the history) |
+| `src/hooks/use-guidance.ts`, `src/hooks/use-lessons.ts` | Guidance for one finding and lessons (stored content: cached, not polled) |
 | `src/hooks/use-thresholds.ts` | Health thresholds from `GET /api/v1/thresholds`: fetched once; retried every 10 s while failing |
 | `src/lib/` | Formatting, status helpers (threshold values come from the backend), chart data with gap detection, the shared `QueryClient` |
-| `src/app/` | React Router routes (`routes.tsx`: `/`, `/investigations`, `/investigations/:id`, `/learn`, `/learn/:key`, not found), `AppShell` (header navigation and theme), placeholders for pages still to be built |
+| `src/app/` | React Router routes (`routes.tsx`: `/`, `/investigations`, `/investigations/:id`, `/learn`, `/learn/:key`, not found), `AppShell` (header navigation and theme), a placeholder for `/learn` (no lesson index yet) and the not-found page |
 | `src/components/dashboard/` | `Dashboard`, `DashboardToolbar` (time range, refresh interval, connection status), `Panel`, `StatTile`, `TimeSeriesChart`, `HostSummary`, `RecentSamplesTable`, loading/empty/unreachable states |
 | `src/lib/investigation-options.ts`, `src/lib/time-window.ts` | Form choices (scopes, window lengths) and local-time conversion/formatting for investigation windows |
 | `src/lib/investigation-status.ts` | Investigation status vocabulary (Critical, Warning, Info, OK, Unknown) and `worstStatus` |
 | `src/components/investigations/` | `InvestigationsPage` (`/investigations`, loaded on first visit): `NewInvestigationForm` (host, scope, window, end time; client and backend validation; uncertain outcomes point to the history), `InvestigationHistory`, `StatusCounts`; `StatusBadge` (icon plus visible label; `showDescription` adds the meaning as visible text) and `StatusLegend` (every status with its meaning) |
+| `src/components/investigations/finding-detail.tsx` | One finding: the five guided stages (Understand open; the rest collapsed; Expand all) and Technical evidence; Resolve is hidden for ok findings |
+| `src/components/guidance/` | `GuidedStage`, stage contents, `CommandCard` (copy button only for read-only lesson commands; placeholders filled from the finding or marked as examples), `ActionCard` (examples are never copyable), loading and fallback states |
+| `src/lib/guidance.ts`, `src/lib/guidance-preferences.ts`, `src/lib/commands.ts` | Which stages show, the two remembered preferences (`localStorage`: expand all, technical evidence open), placeholder filling |
+| `src/components/learn/lesson-page.tsx` | `/learn/:key`: one lesson (latest version) with terms, commands and related lessons; not-found state |
 | `src/components/theme/` | `ThemeProvider`, `useTheme`, `ThemeToggle` |
 | `src/components/ui/` | shadcn/ui components (generated; edit with care) |
 | `src/index.css` | Tailwind setup and all theme tokens |
