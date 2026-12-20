@@ -129,6 +129,11 @@ MEMORY_SWAP = FindingGuide(
             judge="whether swap is configured or used",
             lesson="swap",
             source="newer-metric",
+            no_line=(
+                "Swap size has no line of its own in Coverage per metric. Samples received, in "
+                "Evidence quality at the top of the investigation, shows whether snapshots "
+                "arrived steadily; if they did, snapshots arrived without swap size."
+            ),
         ),
     ],
 )
@@ -213,8 +218,8 @@ TOO_FEW_PAIRS = Variant(
     when=Condition(statuses=UNKNOWN, checks={"correlation.paired_samples": "not_met"}),
     understand=Understand(
         meaning=[
-            "The CPUs did wait for storage in this window, as the iowait finding shows, but too few samples also had disk I/O readings to compare the two.",
-            "So Montra cannot say whether the root disk was behind the waiting. That is a gap in the evidence, not a result about the disk.",
+            "The iowait finding shows raised iowait in this window, but too few samples also had disk I/O readings to compare the two.",
+            "So Montra cannot say whether the root disk was behind the iowait. That is a gap in the evidence, not a result about the disk.",
         ],
     ),
     learn=Learn(
@@ -233,8 +238,8 @@ TOO_FEW_PAIRS = Variant(
     ),
     resolve=Resolve(
         summary=(
-            "Nothing to fix on the machine based on this finding. The iowait finding already says "
-            "the CPUs waited for storage; follow it to find out which storage."
+            "Nothing to fix on the machine based on this finding. The iowait finding already shows "
+            "raised iowait; follow it to find out which storage, if any, was involved."
         ),
         actions=[RUN_CURRENT_AGENT],
     ),
@@ -249,7 +254,7 @@ DISK_IOWAIT_CORRELATION = FindingGuide(
         TOO_FEW_PAIRS,
         not_enough_data(
             what="iowait",
-            judge="whether the root disk was behind any waiting for storage",
+            judge="whether the root disk was behind any iowait",
             lesson="iowait-and-disk",
             source="newer-metric",
             coverage_line="CPU time breakdown",

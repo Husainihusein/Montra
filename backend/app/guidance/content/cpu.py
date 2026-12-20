@@ -2,7 +2,8 @@
 
 The five rules measure different things that are easy to confuse, so each guide keeps them
 apart: utilisation is how busy the CPUs were, load is how many tasks were running or waiting
-(including tasks blocked on I/O), iowait is idle time while tasks waited for storage, the split
+(including tasks blocked on I/O), iowait is idle CPU time that Linux labels as iowait while I/O
+it started is outstanding (an accounting of idle time, not a measure of storage), the split
 says whether busy time went to applications or the kernel, and steal is time a hypervisor took.
 """
 
@@ -990,9 +991,20 @@ IOWAIT_NOT_A_DISK_METRIC = (
     "iowait is only counted while a CPU has nothing else to run, so on a busy machine storage "
     "waits can be hidden from it, and on a quiet one they can look large."
 )
+IOWAIT_IS_ACCOUNTING = (
+    "iowait is how Linux labels idle CPU time: a CPU with nothing to run counts its idle time as "
+    "iowait while a task that last ran on it is waiting for an I/O request to finish. It does not "
+    "measure how long any task waited, how much was read or written, or how slow each request was."
+)
+NETWORK_FS_IOWAIT = (
+    "Whether waiting on a network or shared filesystem counts as iowait depends on the filesystem "
+    "and the kernel. NFS waits usually do. The 6.x kernels that WSL2 ships do not count waits on "
+    "`9p` mounts, such as Windows drives under `/mnt/c`, as iowait, although the waiting tasks "
+    "still raise the load average."
+)
 ROOT_DISK_ONLY = (
-    "Montra measures the root disk only. Waiting on another device or a network filesystem "
-    "raises iowait without showing in the disk findings."
+    "Montra measures the root disk only. Waiting on another device, or on a network filesystem "
+    "whose waits count as iowait, raises iowait without showing in the disk findings."
 )
 
 HIGH_IOWAIT = Variant(
@@ -1000,19 +1012,20 @@ HIGH_IOWAIT = Variant(
     when=Condition(statuses=["warning", "critical"]),
     understand=Understand(
         meaning=[
-            "On average, a notable share of CPU time was spent idle while tasks waited for storage.",
-            "That suggests storage was busy or slow, but iowait is not a measurement of the disk. The disk findings for the same window, and the steps below, show whether storage was actually busy.",
+            "On average, a notable share of CPU time was counted as iowait: the CPUs were idle while I/O requests were outstanding.",
+            "That suggests storage was busy or slow, but iowait is an accounting of idle time, not a measurement of the disk or of how long tasks waited. The disk findings for the same window, and the steps below, show whether storage was actually busy.",
         ],
         measured=["cpu_iowait_percent.mean", "cpu_iowait_percent.p95", "cpu_iowait_percent.max"],
     ),
     learn=Learn(
         focus=[
-            "iowait is idle CPU time during which tasks were waiting for I/O. It is a hint about "
-            "storage, not a measure of it: " + IOWAIT_NOT_A_DISK_METRIC,
-            "The waiting tasks are in uninterruptible sleep (D state). That is why high iowait "
-            "often comes with a raised load average while CPU usage stays low.",
-            "Actual storage activity is in the disk findings: how much was read and written, and "
-            "whether iowait rose and fell with it.",
+            IOWAIT_IS_ACCOUNTING + " It is a hint about storage, not a measure of it: " + IOWAIT_NOT_A_DISK_METRIC,
+            "Tasks waiting for I/O usually sleep in uninterruptible sleep (D state), which counts in "
+            "the load average. That is why high iowait often comes with a raised load average while "
+            "CPU usage stays low. Not every task in D state adds to iowait.",
+            "Storage itself is measured elsewhere: how much was read and written in the disk "
+            "findings, how long each request took in `iostat`, and how long tasks were stalled in "
+            "I/O pressure. iowait does not reliably move in step with any of them.",
         ],
         terms=[IOWAIT, IO_PRESSURE, D_STATE],
         lessons=["iowait", "iowait-and-disk", "disk-io"],
@@ -1022,7 +1035,7 @@ HIGH_IOWAIT = Variant(
         Step(
             id="waiting-now",
             command=VMSTAT_IOWAIT,
-            why="Shows whether tasks are waiting for storage now: `wa` for idle time spent waiting, `b` for blocked tasks, and `bi`/`bo` for how much is read and written.",
+            why="Shows the current picture: `wa` for idle time counted as iowait, `b` for tasks blocked in uninterruptible sleep (usually on I/O), and `bi`/`bo` for how much is read and written.",
             readings=[
                 Reading(
                     if_you_see="`wa` high and `b` above 0, with large `bi` or `bo`.",
@@ -1043,7 +1056,7 @@ HIGH_IOWAIT = Variant(
         Step(
             id="io-pressure",
             command=PSI_IO,
-            why="Measures stalled time directly. It counts the waiting tasks whether or not the CPUs are busy, so it is more reliable than iowait.",
+            why="Measures the share of time tasks were stalled on I/O, whether or not the CPUs are busy, so it is closer to the delay programs feel than iowait.",
             readings=[
                 Reading(
                     if_you_see="`some` above about 10, or `full` clearly above 0.",
@@ -1094,16 +1107,16 @@ HIGH_IOWAIT = Variant(
         Step(
             id="network-mounts",
             command=FINDMNT_NETWORK,
-            why="Lists network filesystems. Tasks waiting on them can raise iowait while no local disk is busy.",
+            why="Lists network and shared filesystems. Tasks waiting on them are blocked while no local disk is busy; whether that waiting shows as iowait depends on the filesystem.",
             readings=[
                 Reading(
                     if_you_see="One or more mounts.",
-                    it_could_mean="Programs using files there depend on a server and the network. On WSL2, Windows drives such as `/mnt/c` are listed with type `9p`, and file access there is much slower than on the Linux filesystem.",
+                    it_could_mean="Programs using files there depend on a server or, on WSL2, on Windows. WSL2 lists Windows drives such as `/mnt/c` with type `9p`; file access there is much slower than on the Linux filesystem, and on WSL2's 6.x kernels that waiting raises the load average but not iowait.",
                     next="Check whether the blocked processes use files under those mounts.",
                 ),
                 Reading(
                     if_you_see="No output.",
-                    it_could_mean="No network filesystems are mounted, so the waiting was most likely on local storage.",
+                    it_could_mean="No network or shared filesystems are mounted, so the iowait most likely came from local storage.",
                 ),
             ],
         ),
@@ -1128,8 +1141,11 @@ HIGH_IOWAIT = Variant(
             ),
             Hypothesis(
                 statement="Tasks were waiting on a network filesystem that responded slowly.",
-                confirm=["Blocked processes use files on a mount listed by `findmnt`, while local disks are quiet."],
-                rule_out=["No network filesystems are mounted."],
+                confirm=["Blocked processes use files on a mount listed by `findmnt`, such as NFS, while local disks are quiet."],
+                rule_out=[
+                    "No network filesystems are mounted.",
+                    "The only such mounts are WSL2 `9p` drives on a 6.x kernel (`uname -r`): waits there do not count as iowait, so they cannot explain it.",
+                ],
             ),
             Hypothesis(
                 statement="Memory ran short, and the waiting was for pages read back from swap.",
@@ -1140,6 +1156,7 @@ HIGH_IOWAIT = Variant(
         limitations=[
             IOWAIT_NOT_A_DISK_METRIC,
             ROOT_DISK_ONLY,
+            NETWORK_FS_IOWAIT,
             "`%util` near 100 does not always mean a device is saturated: SSDs and NVMe drives serve many requests at once.",
         ],
     ),
@@ -1192,14 +1209,14 @@ IOWAIT_BURSTS = Variant(
     when=Condition(statuses=["info"]),
     understand=Understand(
         meaning=[
-            "iowait was low on average, with short bursts of waiting for storage.",
+            "iowait was low on average, with short bursts.",
             "Bursts are normal while a backup, update or large copy runs. They matter only if they line up with slowness.",
         ],
         measured=["cpu_iowait_percent.mean", "cpu_iowait_percent.p95", "cpu_iowait_percent.max"],
     ),
     learn=Learn(
         focus=[
-            "The average stayed low while the 95th percentile did not: the waiting came in short "
+            "The average stayed low while the 95th percentile did not: the iowait came in short "
             "episodes rather than throughout the window.",
         ],
         terms=[IOWAIT, P95],
@@ -1260,16 +1277,16 @@ LOW_IOWAIT = Variant(
     when=Condition(statuses=["ok"]),
     understand=Understand(
         meaning=[
-            "The CPUs rarely sat idle waiting for storage.",
+            "Little idle CPU time was counted as iowait.",
             "That is a good sign but not a guarantee: iowait only appears when a CPU has nothing else to do, so busy CPUs can hide storage waits.",
         ],
         measured=["cpu_iowait_percent.mean", "cpu_iowait_percent.p95"],
     ),
     learn=Learn(
         focus=[
-            "iowait is accounted per CPU, so on a machine with many logical CPUs a single task "
-            "waiting for storage shows as a small percentage. I/O pressure measures the waiting "
-            "tasks directly instead.",
+            "iowait is accounted per CPU: a task waiting for storage can turn at most one CPU's "
+            "idle time into iowait, so on a machine with many logical CPUs it shows as a small "
+            "percentage. I/O pressure measures how long tasks were stalled on I/O instead.",
         ],
         terms=[IOWAIT, IO_PRESSURE],
         lessons=["iowait"],
@@ -1307,7 +1324,7 @@ CPU_IOWAIT = FindingGuide(
         LOW_IOWAIT,
         not_enough_data(
             what="iowait",
-            judge="how much time the CPUs spent waiting for storage",
+            judge="how much idle CPU time was counted as iowait",
             lesson="iowait",
             source="newer-metric",
             coverage_line="CPU time breakdown",
@@ -1541,7 +1558,7 @@ STEAL = Variant(
     when=Condition(statuses=["warning", "critical"]),
     understand=Understand(
         meaning=[
-            "This virtual machine regularly wanted to run on its CPUs while the hypervisor was running something else, such as other virtual machines on the same physical host.",
+            "This virtual machine regularly wanted to run on its CPUs while the hypervisor was running something else, such as other virtual machines on the same physical host, or was holding it back.",
             "That time is lost to this machine: everything runs more slowly although nothing inside it changed. The cause is outside the machine, so it cannot be fixed from inside.",
         ],
         measured=["cpu_steal_percent.mean", "cpu_steal_percent.p95", "cpu_steal_percent.max"],
@@ -1613,9 +1630,16 @@ STEAL = Variant(
                 rule_out=["Steal follows this machine's own usage exactly, which points to a limit on this machine instead."],
             ),
             Hypothesis(
-                statement="The instance type limits CPU time, for example a burstable cloud instance that used up its CPU credits. Some providers report that throttling as steal.",
-                confirm=["The provider's console shows the credit balance at or near zero during the window."],
-                rule_out=["The instance type has no CPU credits or similar limits."],
+                statement=(
+                    "The instance type caps CPU time, for example a burstable cloud instance that used up its CPU credits. "
+                    "Whether the guest sees that cap as steal depends on the provider and hypervisor: on some platforms it "
+                    "does, on others the cap only shows as less CPU time, with no steal."
+                ),
+                confirm=["The provider's console shows the credit balance at or near zero during the window, and steal rose at the same time."],
+                rule_out=[
+                    "The instance type has no CPU credits or similar limits.",
+                    "Steal stayed high while the provider's credit balance was well above zero.",
+                ],
             ),
             Hypothesis(
                 statement="The host was doing maintenance work, such as moving this virtual machine to another physical host.",
@@ -1626,6 +1650,8 @@ STEAL = Variant(
         limitations=[
             "Steal is measured from inside the virtual machine. It shows that time was lost, not which neighbour or limit took it.",
             "Not every hypervisor reports steal. Where it is not reported, contention shows up only as everything running more slowly.",
+            "Steal is not the same as CPU throttling. A CPU limit on a container or cgroup is enforced by this machine's own kernel and never appears as steal; it shows in the cgroup's `cpu.stat` as `nr_throttled` and `throttled_usec`. A provider's CPU cap may or may not appear as steal, depending on the platform.",
+            "Inside a container, the agent normally reads the CPU times of the kernel it shares, so steal describes the whole virtual machine the container runs on, not the container alone.",
         ],
     ),
     resolve=Resolve(
@@ -1649,8 +1675,8 @@ STEAL = Variant(
                 title="Check the instance type's CPU limits",
                 kind="advice",
                 when="The machine is a burstable or shared-CPU instance type.",
-                why_it_helps="Such instances get full CPU only while they have credits. A type with dedicated CPUs, or a steadier demand, avoids the throttling.",
-                verify=["The provider's credit balance no longer reaches zero, and the steal finding is OK in later investigations."],
+                why_it_helps="Such instances get full CPU only while they have credits. Depending on the provider, running out shows as steal or only as slower work, so the provider's credit metrics are the reliable check. A type with dedicated CPUs, or a steadier demand, avoids the cap.",
+                verify=["The provider's credit balance no longer reaches zero during busy periods, and the steal finding is OK in later investigations."],
             ),
             Action(
                 id="move-or-resize",
@@ -1697,8 +1723,12 @@ NO_STEAL = Variant(
                     it_could_mean="WSL2 does not report steal. If Linux feels slow while Windows is busy, that competition does not show up here.",
                 ),
                 Reading(
-                    if_you_see="Another vendor, such as KVM or Xen.",
-                    it_could_mean="A virtual machine whose hypervisor normally reports steal, so a low value most likely means little contention in this window.",
+                    if_you_see="`KVM` or `Xen`.",
+                    it_could_mean="Linux guests on these normally report steal (on KVM through a paravirtual steal-time feature that most hosts enable), so a low value most likely means little contention in this window.",
+                ),
+                Reading(
+                    if_you_see="Another vendor, such as VMware.",
+                    it_could_mean="Whether steal is reported depends on the hypervisor and its settings, so a constant 0 may mean not measured rather than no contention.",
                 ),
             ],
         ),

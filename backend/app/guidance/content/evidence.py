@@ -44,6 +44,27 @@ SAMPLE = TermRef(lesson="reading-findings", term="Sample")
 # Where the interface shows each newer metric's own coverage (the evidence coverage card).
 COVERAGE_PER_METRIC = "Coverage per metric, in the Evidence quality summary at the top of the investigation,"
 
+# Evidence quality reports two different things; the guidance keeps them apart.
+SNAPSHOTS_VS_METRICS = (
+    "Evidence quality answers two separate questions. Samples received says how many of the "
+    "expected snapshots arrived at all. Coverage per metric says, for each newer metric, what "
+    "share of the snapshots that did arrive carried a value for it, so a metric can be missing "
+    "even when every snapshot arrived."
+)
+# Each Coverage per metric line stands for readings the agent takes together.
+LINE_COVERS = {
+    "CPU time breakdown": (
+        "That line stands for iowait, user, system and steal time together, because the agent "
+        "reads them in one measurement."
+    ),
+    "swap activity": "That line stands for swap-in and swap-out together.",
+}
+METRIC_GROUPS = (
+    "Each line of Coverage per metric stands for readings taken together: CPU time breakdown "
+    "covers iowait, user, system and steal time, and swap activity covers swap-in and swap-out. "
+    "Swap size and usage are read separately and have no line of their own."
+)
+
 COMMANDS_SHOW_NOW = "These commands show the agent and the machine as they are now, not during the window."
 WSL2_SLEEP_HIDDEN = (
     "On WSL2, `uptime -s` does not reveal sleep: the virtual machine pauses while Windows sleeps "
@@ -189,6 +210,7 @@ def not_enough_data(
     lesson: str,
     source: Literal["every-snapshot", "newer-metric"],
     coverage_line: str | None = None,
+    no_line: str | None = None,
     variant_id: str = "not-enough-data",
     when: Condition | None = None,
     system_step: Step | None = None,
@@ -202,14 +224,24 @@ def not_enough_data(
     tasks were queuing"). `source` says whether every snapshot carries the metric
     (every-snapshot: only missing snapshots explain it) or whether it was added later or
     depends on the system (newer-metric: an older agent or an unsupported system can too).
-    `coverage_line` is the line of Coverage per metric that shows the metric, if there is one.
+    `coverage_line` is the line of Coverage per metric that shows the metric, if there is one;
+    `no_line` replaces the pointer to Evidence quality for a newer metric that has no line.
     """
     newer = source == "newer-metric"
-    where = (
-        f"The {coverage_line} line of {COVERAGE_PER_METRIC} shows which."
-        if coverage_line
-        else "Evidence quality, at the top of the investigation, shows whether snapshots arrived steadily."
-    )
+    if coverage_line:
+        where = " ".join(
+            part
+            for part in (
+                f"The {coverage_line} line of {COVERAGE_PER_METRIC} shows which: it gives the share "
+                "of the snapshots that arrived that carried the metric. Near 100 percent, every "
+                "snapshot that arrived carried it, so too few arrived; well below, snapshots "
+                "arrived without it.",
+                LINE_COVERS.get(coverage_line),
+            )
+            if part
+        )
+    else:
+        where = no_line or "Samples received, in Evidence quality at the top of the investigation, shows whether snapshots arrived steadily."
     meaning = [
         f"Montra did not receive enough {what} readings in this window to judge {judge}.",
         "That is a gap in the evidence, not a result about the machine: it is neither healthy nor a problem.",
@@ -349,9 +381,10 @@ METRICS_MISSING = Variant(
     ),
     learn=Learn(
         focus=[
-            f"{COVERAGE_PER_METRIC} lists each metric separately. Several newer metrics missing "
-            "together usually means the agent is older than them; a single missing one more often "
-            "means this system does not provide it, such as inode counts on btrfs.",
+            SNAPSHOTS_VS_METRICS,
+            METRIC_GROUPS + " Several lines low together usually means the agent is older than "
+            "those metrics; a single low line more often means this system does not provide it, "
+            "such as inode counts on btrfs.",
             "If the observed interval is far from the expected one, each round of measuring and "
             "sending took longer than planned. Findings still work, but there are fewer snapshots "
             "to judge from.",
@@ -383,7 +416,7 @@ COMPLETE = Variant(
     when=Condition(statuses=["ok"]),
     understand=Understand(
         meaning=[
-            "The agent reported steadily through the whole window, and every metric Montra checks was present.",
+            "The agent reported steadily through the whole window, and every metric listed in Coverage per metric was present.",
             "The other findings rest on complete data, so an unknown finding elsewhere would have a different cause.",
         ],
         measured=["samples.count", "samples.expected", "samples.coverage"],
@@ -393,6 +426,7 @@ COMPLETE = Variant(
             "Complete evidence means the readings arrived, not that every reading is meaningful on "
             "this system. Some environments always report a value without measuring it, such as "
             "steal time on WSL2.",
+            METRIC_GROUPS,
         ],
         terms=[COVERAGE, SAMPLE],
         lessons=["evidence-coverage", "reading-findings"],
