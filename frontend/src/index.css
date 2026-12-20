@@ -42,11 +42,17 @@
 
   /*
    * Data series: validated colourblind-safe slots (dataviz reference palette), stepped
-   * separately for each surface. Slot order is fixed: 1 = blue, 2 = orange.
-   * Light orange is 2.88:1 on white, so series always also carry a visible label.
+   * separately for each surface. Slot order is fixed: 1 = blue, 2 = orange, 3 = aqua.
+   * Validated as a set on --panel in each theme (all pairs, so any two can share a chart):
+   * light worst CVD ΔE 12.6, normal-vision ΔE 23.0; dark 12.8 and 19.4; checked again by
+   * chart-palette.test.ts. Light orange (2.88:1) and aqua (2.54:1) are below 3:1 on white,
+   * so series always also carry a visible label or a data table.
+   * Aqua is ~12 ΔE from --status-ok: series never use status colours, and status badges
+   * always pair their colour with an icon and a label, so hue alone never decides.
    */
   --chart-1: #257de0;
   --chart-2: #f47230;
+  --chart-3: #00b894;
   --chart-grid: #eef0f2;
   --chart-axis: var(--muted-foreground);
 
@@ -90,6 +96,7 @@
 
   --chart-1: #338ced;
   --chart-2: #e76624;
+  --chart-3: #00a888;
   --chart-grid: #1f2125;
 
   --status-ok: #0aac23;
@@ -130,6 +137,7 @@
 
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
   --color-chart-grid: var(--chart-grid);
   --color-chart-axis: var(--chart-axis);
 
