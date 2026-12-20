@@ -202,6 +202,7 @@ def test_bucketed_samples_equal_every_stored_snapshot_in_the_window(client: Test
 def test_bucketed_gaps_match_evidence_bundle(client: TestClient, pg_session: Session) -> None:
     end = START + timedelta(hours=2)
     times = [s for s in range(300, 7000, 6) if not 1800 <= s < 2400] + [3000.000001, 3018.000001, 3036.000002]
+    times += [5000, 5000, 5000, 5040, 5040]  # equal timestamps, around a gap
     store(pg_session, *(snapshot(at(s)) for s in times))
 
     body = get(client, START, end)

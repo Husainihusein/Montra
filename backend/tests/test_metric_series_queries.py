@@ -139,12 +139,12 @@ def test_day_long_buckets_are_exact_seconds_not_calendar_days() -> None:
 # --- Gaps and existence ---------------------------------------------------------------
 
 
-def test_interior_gaps_use_lag_over_the_window_in_time_then_id_order() -> None:
+def test_interior_gaps_use_lag_over_the_window_in_time_order() -> None:
     sql = compiled(interior_gaps_query("web-01", START, END, 18.0))
 
-    assert (
-        "lag(metric_snapshots.timestamp) OVER (ORDER BY metric_snapshots.timestamp, metric_snapshots.id) AS previous"
-    ) in sql
+    # No id tie-breaker: equal timestamps are 0 s apart in any order, and leaving it out lets
+    # PostgreSQL read the (hostname, timestamp) index in order instead of sorting.
+    assert "lag(metric_snapshots.timestamp) OVER (ORDER BY metric_snapshots.timestamp) AS previous" in sql
     assert WINDOW in sql
     # Strictly greater: a pause of exactly the limit is not a gap.
     assert "WHERE ordered.current - ordered.previous > make_interval(secs => 18.0)" in sql

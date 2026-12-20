@@ -156,8 +156,13 @@ def sample_bounds_query(hostname: str, start: datetime, end: datetime) -> Select
 
 def interior_gaps_query(hostname: str, start: datetime, end: datetime, limit_seconds: float) -> Select:
     """Pairs of consecutive snapshots in [start, end) more than `limit_seconds` apart, oldest
-    first. Gaps at the window edges are added by windows.assemble_gaps."""
-    previous = func.lag(Snapshot.timestamp).over(order_by=(Snapshot.timestamp, Snapshot.id))
+    first. Gaps at the window edges are added by windows.assemble_gaps.
+
+    Ordered by timestamp alone: snapshots with equal timestamps are 0 s apart in any order, so
+    a tie-breaker cannot change which pairs are gaps, and without one PostgreSQL can read the
+    (hostname, timestamp) index in order instead of sorting every row in the window.
+    """
+    previous = func.lag(Snapshot.timestamp).over(order_by=Snapshot.timestamp)
     ordered = (
         select(previous.label("previous"), Snapshot.timestamp.label("current"))
         .where(*_in_window(hostname, start, end))
