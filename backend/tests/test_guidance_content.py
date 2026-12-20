@@ -30,6 +30,16 @@ def spikes(peak: float, base: float, every: int = 20):
     return lambda index: peak if index % every == 0 else base
 
 
+def filling(usage: float):
+    """An hour of samples on a 100 GB filesystem at `usage`%, growing by about 0.6 GB/h."""
+    return make_evidence(make_samples(
+        600,
+        disk_usage_percent=usage,
+        disk_used_gb=lambda index: usage + index * 0.001,
+        disk_free_gb=lambda index: 100 - usage - index * 0.001,
+    ), minutes=60)
+
+
 OLD_AGENT = make_evidence(make_samples(150, old_agent=True))
 TOO_FEW = make_evidence(make_samples(5))
 
@@ -83,30 +93,60 @@ SCENARIOS = {
         ("no steal", make_evidence(make_samples(150)), "ok", "no-steal"),
         ("older agent", OLD_AGENT, "unknown", "not-enough-data"),
     ],
-    # Unknown only so far: their other statuses fall back to the lesson (see below).
     "memory.pressure": [
+        ("pressure with swapping", make_evidence(make_samples(
+            150, memory_usage_percent=95.0, memory_available_gb=0.8, swap_in_mb_s=0.5,
+        )), "critical", "pressure-with-swapping"),
+        ("high usage with swapping", make_evidence(make_samples(150, memory_usage_percent=85.0, swap_in_mb_s=0.5)), "warning", "high-usage-swapping"),
+        ("high usage, swap activity missing", make_evidence(make_samples(150, memory_usage_percent=85.0, swap_in_mb_s=None)), "warning", "high-usage-swap-unknown"),
+        ("nearly exhausted, swap activity missing", make_evidence(make_samples(150, memory_usage_percent=95.0, swap_in_mb_s=None)), "warning", "high-usage-swap-unknown"),
+        ("high usage, no swapping", make_evidence(make_samples(150, memory_usage_percent=85.0)), "warning", "high-usage"),
+        ("nearly exhausted, no swapping", make_evidence(make_samples(150, memory_usage_percent=95.0, memory_available_gb=0.8)), "warning", "high-usage"),
+        ("memory available but swapping", make_evidence(make_samples(150, swap_in_mb_s=0.5)), "ok", "available-but-swapping"),
+        ("memory available", make_evidence(make_samples(150)), "ok", "memory-available"),
         ("too few samples", TOO_FEW, "unknown", "not-enough-data"),
     ],
     "memory.swap": [
+        ("heavy swapping", make_evidence(make_samples(150, swap_used_gb=1.5, swap_in_mb_s=2.0, swap_out_mb_s=2.0)), "critical", "heavy-swapping"),
+        ("ongoing swap-in", make_evidence(make_samples(150, swap_used_gb=1.0, swap_in_mb_s=0.3)), "warning", "ongoing-swap-in"),
+        ("no swap configured", make_evidence(make_samples(150, swap_total_gb=0.0, swap_used_gb=0.0)), "info", "no-swap-configured"),
+        ("idle pages in swap", make_evidence(make_samples(150, swap_used_gb=0.5, swap_usage_percent=25.0)), "info", "idle-pages-in-swap"),
+        ("swap unused", make_evidence(make_samples(150)), "ok", "swap-unused"),
         ("swap activity missing", make_evidence(make_samples(150, swap_in_mb_s=None)), "unknown", "activity-missing"),
         ("swap usage missing", make_evidence(make_samples(150, swap_used_gb=None)), "unknown", "usage-missing"),
         ("older agent", OLD_AGENT, "unknown", "not-enough-data"),
     ],
     "disk.space": [
+        ("almost full and growing", filling(95.0), "critical", "almost-full"),
+        ("filling up", filling(85.0), "warning", "filling-up"),
+        ("enough space", filling(40.0), "ok", "space-sufficient"),
         ("too few samples", TOO_FEW, "unknown", "not-enough-data"),
     ],
     "disk.inodes": [
+        ("almost out of inodes", make_evidence(make_samples(150, disk_inodes_used=950_000, disk_inodes_usage_percent=95.0)), "critical", "running-out-of-inodes"),
+        ("running out of inodes", make_evidence(make_samples(150, disk_inodes_used=850_000, disk_inodes_usage_percent=85.0)), "warning", "running-out-of-inodes"),
+        ("enough inodes", make_evidence(make_samples(150)), "ok", "inodes-sufficient"),
         ("filesystem without inode counts", make_evidence(make_samples(
             150, disk_inodes_total=None, disk_inodes_used=None, disk_inodes_usage_percent=None,
         )), "unknown", "not-enough-data"),
         ("older agent", OLD_AGENT, "unknown", "not-enough-data"),
     ],
     "disk.io_activity": [
+        ("large transfers", make_evidence(make_samples(150, disk_read_mb_s=60.0)), "info", "large-transfers"),
+        ("many small operations", make_evidence(make_samples(150, disk_read_iops=400.0)), "info", "many-operations"),
+        ("both heavy", make_evidence(make_samples(150, disk_read_mb_s=60.0, disk_read_iops=400.0)), "info", "heavy-io"),
+        ("light", make_evidence(make_samples(150)), "ok", "light-io"),
         ("no block device found", make_evidence(make_samples(
             150, disk_device=None, disk_read_mb_s=None, disk_write_mb_s=None, disk_read_iops=None, disk_write_iops=None,
         )), "unknown", "not-enough-data"),
     ],
     "disk.iowait_correlation": [
+        ("disk moves with iowait", make_evidence(make_samples(
+            150, cpu_iowait_percent=lambda i: 30.0 if i % 2 else 5.0, disk_read_iops=lambda i: 200.0 if i % 2 else 5.0,
+        )), "warning", "moves-together"),
+        ("disk busy throughout", make_evidence(make_samples(150, cpu_iowait_percent=15.0, disk_read_iops=400.0)), "warning", "likely-bottleneck"),
+        ("root disk quiet", make_evidence(make_samples(150, cpu_iowait_percent=15.0)), "info", "root-disk-quiet"),
+        ("iowait low", make_evidence(make_samples(150)), "ok", "iowait-low"),
         ("iowait raised, no disk I/O", make_evidence(make_samples(
             150, cpu_iowait_percent=15.0, disk_read_iops=None, disk_write_iops=None, disk_read_mb_s=None, disk_write_mb_s=None,
         )), "unknown", "too-few-pairs"),
@@ -123,14 +163,6 @@ SCENARIOS = {
 
 # Findings whose rule has guidance for other statuses only: they keep the lesson's guidance.
 LESSON_FALLBACKS = [
-    ("memory.pressure", make_evidence(make_samples(150)), "ok"),
-    ("memory.pressure", make_evidence(make_samples(150, memory_usage_percent=85.0)), "warning"),
-    ("memory.swap", make_evidence(make_samples(150)), "ok"),
-    ("memory.swap", make_evidence(make_samples(150, swap_total_gb=0.0)), "info"),
-    ("disk.space", make_evidence(make_samples(150, disk_usage_percent=95.0)), "critical"),
-    ("disk.inodes", make_evidence(make_samples(150)), "ok"),
-    ("disk.io_activity", make_evidence(make_samples(150)), "ok"),
-    ("disk.iowait_correlation", make_evidence(make_samples(150)), "ok"),
     ("network.errors_drops", make_evidence(make_samples(150)), "ok"),
 ]
 
@@ -288,3 +320,29 @@ def test_every_command_step_has_readings_and_every_rule_points_to_evidence_when_
                 assert step.readings
             if "unknown" in variant.when.statuses:
                 assert "evidence-coverage" in variant.learn.lessons
+
+
+def test_capacity_and_performance_guidance_stay_apart() -> None:
+    """Space and inode guidance never sends a learner to I/O measurements, and the reverse."""
+    # lsblk identifies devices and is used by both, so it belongs to neither list.
+    capacity_commands = {"df-space", "du-largest", "lsof-deleted", "df-inodes", "du-inodes"}
+    performance_commands = {"iostat-device", "iostat-all-devices", "diskstats-raw", "pidstat-io", "psi-io", "vmstat-iowait"}
+    for rule_id, other in (
+        ("disk.space", performance_commands),
+        ("disk.inodes", performance_commands),
+        ("disk.io_activity", capacity_commands),
+        ("disk.iowait_correlation", capacity_commands),
+    ):
+        for variant in guide_for(rule_id).variants:
+            commands = [step.command for step in variant.investigate]
+            commands += [ref for action in (variant.resolve.actions if variant.resolve else []) for ref in action.verify_commands]
+            assert not [ref for ref in commands if ref.command in other], f"{rule_id}/{variant.id}"
+
+
+def test_swap_in_use_is_never_presented_as_swapping() -> None:
+    """Variants about allocated or idle swap get no remedy beyond advice and say swap-in is what matters."""
+    for variant_id in ("no-swap-configured", "idle-pages-in-swap", "swap-unused"):
+        variant = next(item for item in guide_for("memory.swap").variants if item.id == variant_id)
+        assert all(action.kind == "advice" for action in (variant.resolve.actions if variant.resolve else []))
+    idle = next(item for item in guide_for("memory.swap").variants if item.id == "idle-pages-in-swap")
+    assert "swap-in" in " ".join(texts(idle)).lower()

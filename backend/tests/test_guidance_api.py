@@ -206,14 +206,15 @@ def test_ok_finding_has_nothing_to_fix(db_session: MagicMock) -> None:
 
 
 def test_rules_without_guidance_fall_back_to_the_lesson(db_session: MagicMock) -> None:
-    record = stored_investigation(db_session, make_samples(150, memory_usage_percent=85.0))
-    memory = next(finding for finding in record.findings if finding.rule_id == "memory.pressure")
+    # Network guidance covers only unknown findings until content batch 3.
+    record = stored_investigation(db_session, make_samples(150))
+    network = next(finding for finding in record.findings if finding.rule_id == "network.errors_drops")
 
-    body = guidance(memory.id).json()
+    body = guidance(network.id).json()
 
     assert body["guidance"] is None
-    assert body["lesson"]["key"] == "linux-memory"
-    assert body["lesson_guidance"] == LESSONS.get("linux-memory").status_guidance[memory.status]
+    assert body["lesson"]["key"] == "network-errors"
+    assert body["lesson_guidance"] == LESSONS.get("network-errors").status_guidance[network.status]
 
 
 def test_findings_from_other_rule_versions_fall_back_to_the_lesson(db_session: MagicMock) -> None:

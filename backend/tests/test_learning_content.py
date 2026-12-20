@@ -292,3 +292,14 @@ def test_reading_findings_describes_check_outcomes_as_conditions() -> None:
     assert "shown as Yes (the condition was met), No (it was not) or Not evaluated" in text
     assert "Yes does not mean good" in text
     assert "passed" not in text.lower()
+
+
+def test_linux_memory_v2_only_adds_commands() -> None:
+    """Version 2 adds OOM and cgroup commands; everything version 1 says is unchanged."""
+    first, second = LESSONS.get("linux-memory", 1), LESSONS.get("linux-memory", 2)
+
+    assert second.model_dump(exclude={"version", "commands"}) == first.model_dump(exclude={"version", "commands"})
+    assert second.commands[: len(first.commands)] == first.commands
+    assert [command.id for command in second.commands[len(first.commands):]] == [
+        "oom-kill-count", "cgroup-memory-limit", "cgroup-memory-events", "cgroup-memory-stat",
+    ]

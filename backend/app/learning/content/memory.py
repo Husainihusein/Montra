@@ -145,6 +145,103 @@ LINUX_MEMORY = Lesson(
     related=["swap"],
 )
 
+# Version 2 adds read-only commands for OOM kills and container (cgroup v2) memory. The
+# explanation, terms and existing commands are unchanged, so v1 stays as it was.
+CGROUP_ROOT_NOTE = EnvironmentNote(
+    environment="linux",
+    note="On a host shell these files belong to the root cgroup, which has no memory limit: memory.max and memory.events do not exist there, and cat reports No such file or directory. They exist inside a container or another memory-limited cgroup.",
+)
+CGROUP_V1_NOTE = EnvironmentNote(
+    environment="container",
+    note="On hosts still using cgroup v1, the files are under /sys/fs/cgroup/memory/ with different names, such as memory.limit_in_bytes and memory.usage_in_bytes.",
+)
+
+OOM_KILL_COUNT = Command(
+    id="oom-kill-count",
+    template="grep oom_kill /proc/vmstat",
+    purpose="Prints how many processes the kernel's OOM killer has ended since the machine started.",
+    example_output="oom_kill 3",
+    output_fields=[
+        OutputField(field="oom_kill", meaning="Number of OOM kills since boot, for the whole kernel.", look_for="A number that has grown since you last checked."),
+    ],
+    look_for=[
+        "0: no process has been killed for lack of memory since boot.",
+        "Above 0: at least one OOM kill happened. The kernel log, for example `journalctl -k` or `dmesg`, names the process and when; run those yourself, they are not shown here as commands.",
+    ],
+    healthy_looks_like="0, or a number that does not change.",
+    environment_notes=[
+        EnvironmentNote(environment="linux", note="Needs kernel 4.13 or later. The count restarts at 0 after a reboot."),
+        EnvironmentNote(environment="container", note="/proc/vmstat is not specific to the container: it counts OOM kills in the whole host or virtual machine. A container's own kills are in memory.events."),
+        EnvironmentNote(environment="wsl2", note="Counts OOM kills inside the WSL2 virtual machine since it started. Windows itself is not included."),
+    ],
+)
+
+CGROUP_MEMORY_LIMIT = Command(
+    id="cgroup-memory-limit",
+    template="cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.current",
+    purpose="Prints the memory limit of the current cgroup (cgroup v2) and how much memory the cgroup is using now, in bytes.",
+    example_output="2147483648\n2093056000",
+    output_fields=[
+        OutputField(field="First line (memory.max)", meaning="The memory limit in bytes, or `max` for no limit.", look_for="A number: this cgroup, often a container, has its own limit."),
+        OutputField(field="Second line (memory.current)", meaning="Memory charged to the cgroup now, in bytes, including page cache used by its processes.", look_for="Close to memory.max: the cgroup is at its limit."),
+    ],
+    look_for=[
+        "memory.current close to memory.max: the kernel reclaims within the cgroup, and kills inside it if reclaim is not enough, even if the host has memory to spare.",
+        "memory.current includes file cache, so being near the limit is only a problem if reclaim cannot keep up; memory.events and memory.stat show whether it can.",
+    ],
+    healthy_looks_like="`max`, or memory.current comfortably below memory.max.",
+    environment_notes=[CGROUP_ROOT_NOTE, CGROUP_V1_NOTE],
+)
+
+CGROUP_MEMORY_EVENTS = Command(
+    id="cgroup-memory-events",
+    template="cat /sys/fs/cgroup/memory.events",
+    purpose="Prints how often the current cgroup hit its memory limits, and how many OOM kills happened inside it.",
+    example_output="low 0\nhigh 0\nmax 1824\noom 6\noom_kill 6",
+    output_fields=[
+        OutputField(field="max", meaning="Times the cgroup reached memory.max and had to reclaim before it could continue.", look_for="Growing between runs: the cgroup keeps running into its limit."),
+        OutputField(field="oom", meaning="Times reclaim at the limit failed and the cgroup ran out of memory."),
+        OutputField(field="oom_kill", meaning="Processes in this cgroup killed by the OOM killer.", look_for="Any increase: the cgroup's own limit caused a kill."),
+        OutputField(field="high / low", meaning="Times usage went above memory.high or below memory.low, softer limits that are often not set."),
+    ],
+    look_for=[
+        "In the example, the cgroup hit its limit 1824 times and six processes were killed: the limit is too small for its workload or something in it is growing.",
+    ],
+    healthy_looks_like="`oom` and `oom_kill` at 0, and `max` not growing.",
+    environment_notes=[CGROUP_ROOT_NOTE, CGROUP_V1_NOTE],
+)
+
+CGROUP_MEMORY_STAT = Command(
+    id="cgroup-memory-stat",
+    template="grep -E '^(anon|file|inactive_file|shmem|pgmajfault) ' /sys/fs/cgroup/memory.stat",
+    purpose="Prints the main parts of the current cgroup's memory, in bytes: program memory, file cache and how much of the cache is easy to reclaim, plus major page faults.",
+    example_output="anon 1503238553\nfile 541065216\nshmem 8388608\ninactive_file 402653184\npgmajfault 18342",
+    output_fields=[
+        OutputField(field="anon", meaning="Program memory (heap, stacks) that has no file behind it. It can only be freed by the program or moved to swap.", look_for="Most of memory.current: the programs themselves need the memory."),
+        OutputField(field="file", meaning="Page cache charged to this cgroup."),
+        OutputField(field="inactive_file", meaning="The part of the cache not used recently, the easiest to reclaim.", look_for="Large: there is still cache to drop before the programs are squeezed."),
+        OutputField(field="shmem", meaning="Shared memory and tmpfs files. Counted as cache, but it cannot be dropped, only swapped."),
+        OutputField(field="pgmajfault", meaning="Major page faults since the cgroup started: reads from disk or swap that a program had to wait for.", look_for="Growing quickly between runs."),
+    ],
+    look_for=[
+        "Large `anon` with little `file` left: the cache has already been squeezed and further demand leads to swapping or OOM kills.",
+        "Large `file` and `inactive_file`: usage looks high, but much of it is cache the kernel can drop.",
+    ],
+    healthy_looks_like="Room between memory.current and memory.max, or plenty of `inactive_file` to reclaim.",
+    environment_notes=[
+        EnvironmentNote(environment="linux", note="On a host shell this reads the root cgroup's statistics, which cover the whole machine on recent kernels."),
+        CGROUP_V1_NOTE,
+    ],
+)
+
+LINUX_MEMORY_V2 = Lesson(
+    **{
+        **{field: getattr(LINUX_MEMORY, field) for field in Lesson.model_fields},
+        "version": 2,
+        "commands": [*LINUX_MEMORY.commands, OOM_KILL_COUNT, CGROUP_MEMORY_LIMIT, CGROUP_MEMORY_EVENTS, CGROUP_MEMORY_STAT],
+    }
+)
+
 SWAP = Lesson(
     key="swap",
     version=1,
@@ -259,4 +356,4 @@ SWAP = Lesson(
     related=["linux-memory"],
 )
 
-LESSONS = (LINUX_MEMORY, SWAP)
+LESSONS = (LINUX_MEMORY, LINUX_MEMORY_V2, SWAP)
