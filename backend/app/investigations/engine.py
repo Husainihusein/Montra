@@ -4,6 +4,7 @@ Pure: no database, no clock. The same evidence always gives the same findings.
 """
 
 import logging
+from typing import TypeVar
 
 from app.investigations.evidence import EvidenceBundle
 from app.investigations.rules import ALL_RULES
@@ -18,6 +19,8 @@ from app.investigations.schemas import (
 )
 
 logger = logging.getLogger(__name__)
+
+F = TypeVar("F", bound=Finding)
 
 # Stored with every investigation, together with each finding's rule_version and the limits
 # used, so any stored result can be traced to the code that produced it.
@@ -69,7 +72,7 @@ def _evaluate(rule: RuleSpec, evidence: EvidenceBundle) -> Finding:
     )
 
 
-def sort_findings(findings: list[Finding]) -> list[Finding]:
+def sort_findings(findings: list[F]) -> list[F]:
     """Most severe first; then by category and rule id so the order is always the same."""
     return sorted(
         findings,

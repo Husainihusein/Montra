@@ -3,6 +3,7 @@
 from fastapi import FastAPI
 
 from app import metrics, thresholds
+from app.guidance import router as guidance
 from app.investigations import router as investigations
 from app.learning import router as lessons
 from app.metric_series import router as metric_series
@@ -15,6 +16,7 @@ app.include_router(metrics.router)
 app.include_router(metric_series.router)
 app.include_router(thresholds.router)
 app.include_router(investigations.router)
+app.include_router(guidance.router)
 app.include_router(lessons.router)
 
 

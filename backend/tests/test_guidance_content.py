@@ -15,7 +15,7 @@ from app.investigations.rules import ALL_RULES
 from app.investigations.rules.common import RuleSpec
 from app.investigations.schemas import Finding
 from app.learning.registry import LESSONS
-from tests.investigation_factories import make_evidence, make_samples
+from investigation_factories import make_evidence, make_samples
 
 RULES = {rule.rule_id: rule for rule in ALL_RULES}
 

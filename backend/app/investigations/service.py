@@ -1,5 +1,6 @@
 """Run and store investigations. The only investigation code that touches the database."""
 
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
@@ -19,6 +20,7 @@ from app.investigations.schemas import (
     InvestigationResponse,
     InvestigationSummary,
     StatusCounts,
+    StoredFinding,
 )
 from app.metrics import snapshots_in_window_query
 from app.models import InvestigationFindingRecord, InvestigationRecord, MetricSnapshotRecord
@@ -32,6 +34,14 @@ FINDING_COLUMNS = (
 
 class HostNotFoundError(Exception):
     """The host has never reported a snapshot (most likely a typo)."""
+
+
+class InvestigationNotFoundError(Exception):
+    """No investigation has this id."""
+
+
+class FindingNotFoundError(Exception):
+    """The investigation has no finding with this id (it may belong to another investigation)."""
 
 
 def host_has_snapshots(db: Session, hostname: str) -> bool:
@@ -60,10 +70,12 @@ def to_summary(record: InvestigationRecord) -> InvestigationSummary:
     )
 
 
+def to_stored_finding(record: InvestigationFindingRecord) -> StoredFinding:
+    return StoredFinding(id=record.id, **{column: getattr(record, column) for column in FINDING_COLUMNS})
+
+
 def to_response(record: InvestigationRecord) -> InvestigationResponse:
-    findings = sort_findings(
-        [Finding(**{column: getattr(f, column) for column in FINDING_COLUMNS}) for f in record.findings]
-    )
+    findings = sort_findings([to_stored_finding(finding) for finding in record.findings])
     return InvestigationResponse(
         **to_summary(record).model_dump(), evidence_summary=record.evidence_summary, findings=findings
     )
@@ -133,3 +145,34 @@ def get_investigation(db: Session, investigation_id: int) -> InvestigationRespon
     )
     record = db.scalars(statement).first()
     return None if record is None else to_response(record)
+
+
+@dataclass(frozen=True)
+class FindingInInvestigation:
+    """A stored finding together with the investigation it belongs to and its siblings."""
+
+    investigation: InvestigationSummary
+    finding: StoredFinding
+    findings: list[StoredFinding]
+
+
+def get_finding(db: Session, investigation_id: int, finding_id: int) -> FindingInInvestigation:
+    """A finding by its id, only if it belongs to that investigation.
+
+    Read-only: one SELECT of the investigation and its findings. A finding id that exists but
+    belongs to another investigation is treated exactly like one that does not exist.
+    Raises InvestigationNotFoundError or FindingNotFoundError.
+    """
+    statement = (
+        select(InvestigationRecord)
+        .options(selectinload(InvestigationRecord.findings))
+        .where(InvestigationRecord.id == investigation_id)
+    )
+    record = db.scalars(statement).first()
+    if record is None:
+        raise InvestigationNotFoundError(investigation_id)
+    findings = sort_findings([to_stored_finding(finding) for finding in record.findings])
+    finding = next((finding for finding in findings if finding.id == finding_id), None)
+    if finding is None:
+        raise FindingNotFoundError(finding_id)
+    return FindingInInvestigation(investigation=to_summary(record), finding=finding, findings=findings)

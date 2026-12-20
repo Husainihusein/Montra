@@ -98,6 +98,13 @@ class Finding(RuleResult):
     lesson_key: str = Field(max_length=64)
 
 
+class StoredFinding(Finding):
+    """A finding as stored and served: the engine's Finding plus its database id, which
+    addresses it in other endpoints (e.g. its guidance)."""
+
+    id: int
+
+
 class StatusCounts(BaseModel):
     critical: int = 0
     warning: int = 0
@@ -146,4 +153,4 @@ class InvestigationSummary(BaseModel):
 
 class InvestigationResponse(InvestigationSummary):
     evidence_summary: dict
-    findings: list[Finding]
+    findings: list[StoredFinding]
