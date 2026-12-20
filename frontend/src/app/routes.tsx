@@ -1,5 +1,5 @@
 import { lazy, Suspense, type ReactNode } from "react"
-import { Route, Routes, useParams } from "react-router"
+import { Route, Routes } from "react-router"
 
 import { AppShell } from "@/app/app-shell"
 import { NotFoundPage, PlaceholderPage } from "@/app/placeholder-page"
@@ -13,6 +13,7 @@ const InvestigationsPage = lazy(() =>
 const InvestigationPage = lazy(() =>
   import("@/components/investigations/investigation-page").then((module) => ({ default: module.InvestigationPage })),
 )
+const LessonPage = lazy(() => import("@/components/learn/lesson-page").then((module) => ({ default: module.LessonPage })))
 
 /** Every page of the app. The router itself (browser history, or memory in tests) is supplied
  * by the caller, so these routes can be rendered at any path. */
@@ -32,17 +33,12 @@ export function AppRoutes() {
               <PlaceholderPage title="Learn" description="The lesson library will appear here." />
             }
           />
-          <Route path=":key" element={<LessonPlaceholder />} />
+          <Route path=":key" element={<Lazy><LessonPage /></Lazy>} />
         </Route>
         <Route path="*" element={<NotFoundPage />} />
       </Route>
     </Routes>
   )
-}
-
-function LessonPlaceholder() {
-  const { key } = useParams()
-  return <PlaceholderPage title={`Lesson: ${key}`} description="This lesson will appear here." />
 }
 
 function Lazy({ children }: { children: ReactNode }) {

@@ -8,6 +8,7 @@ import { AppRoutes } from "@/app/routes"
 import { ThemeProvider } from "@/components/theme/theme-provider"
 import { mockChartSize } from "@/test/chart"
 import { jsonResponse, makeInvestigation, makeSnapshot, makeThresholds } from "@/test/fixtures"
+import { REAL_LESSONS, REAL_LOAD_AVERAGE_LESSON } from "@/test/lesson-fixture"
 
 function renderAt(path: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -36,6 +37,12 @@ beforeEach(() => {
       if (url === "/api/v1/thresholds") return jsonResponse(makeThresholds())
       if (url === "/api/v1/investigations/12") return jsonResponse(makeInvestigation({ id: 12 }))
       if (url.startsWith("/api/v1/investigations")) return jsonResponse([])
+      if (url === "/api/v1/lessons") return jsonResponse(REAL_LESSONS)
+      if (url.startsWith("/api/v1/lessons/")) {
+        const key = url.slice("/api/v1/lessons/".length)
+        const title = REAL_LESSONS.find((lesson) => lesson.key === key)?.title
+        return title ? jsonResponse({ ...REAL_LOAD_AVERAGE_LESSON, key, title }) : jsonResponse({ detail: "Lesson not found." }, 404)
+      }
       throw new Error(`Unexpected request: ${url}`)
     }),
   )
@@ -57,7 +64,7 @@ describe("App routes", () => {
     ["/investigations", "Investigations", "Investigations"],
     ["/investigations/12", "Investigation #12", "Investigations"],
     ["/learn", "Learn", "Learn"],
-    ["/learn/load-average", "Lesson: load-average", "Learn"],
+    ["/learn/load-average", "Load average", "Learn"],
   ])("renders %s inside the shell without dashboard controls", async (path, heading, active) => {
     renderAt(path)
 
@@ -84,6 +91,18 @@ describe("App routes", () => {
 
     await userEvent.click(nav().getByRole("link", { name: "Dashboard" }))
     expect(await screen.findByRole("group", { name: "Dashboard controls" })).toBeInTheDocument()
+  })
+
+  it("opens a finding's lesson from its Learn link", async () => {
+    renderAt("/investigations/12")
+
+    const link = await screen.findByRole("link", { name: "Learn about this" })
+    const key = link.getAttribute("href")!.replace("/learn/", "")
+    await userEvent.click(link)
+
+    const title = REAL_LESSONS.find((lesson) => lesson.key === key)!.title
+    expect(await screen.findByRole("heading", { level: 1, name: title })).toBeInTheDocument()
+    expect(activeLink()).toHaveTextContent("Learn")
   })
 
   it("shows a not-found page with a way back for unknown paths", async () => {

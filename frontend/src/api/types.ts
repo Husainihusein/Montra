@@ -362,6 +362,33 @@ export interface LessonCommand {
   placeholders: PlaceholderKind[]
 }
 
+/** GET /api/v1/lessons: the latest version of every lesson, in learning order. */
+export interface LessonSummary {
+  key: string
+  version: number
+  title: string
+  category: LessonCategory
+  summary: string
+  /** Visuals the lesson can show (not rendered yet). */
+  visuals: string[]
+}
+
+/** GET /api/v1/lessons/{key}. Text is plain prose with `backticks` for inline code. */
+export interface Lesson extends LessonSummary {
+  /** What the concept is, in plain language. */
+  concept: string[]
+  why_it_matters: string[]
+  /** Where Montra's numbers come from and how the rule judges them. */
+  how_montra_measures: string[]
+  /** What a finding with each status means; not every status is present. */
+  status_guidance: Partial<Record<InvestigationStatus, string>>
+  commands: LessonCommand[]
+  terms: { term: string; definition: string }[]
+  environment_notes: EnvironmentNote[]
+  /** Keys of related lessons. */
+  related: string[]
+}
+
 export interface LessonLink {
   key: string
   version: number
