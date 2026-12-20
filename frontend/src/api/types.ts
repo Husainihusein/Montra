@@ -221,3 +221,105 @@ export interface InvestigationResponse extends InvestigationSummary {
   evidence_summary: EvidenceSummary
   findings: Finding[]
 }
+
+// --- Metric series (GET /api/v1/metrics/series; backend/app/metric_series/schemas.py) ---
+
+/** A metric that can be charted: a metric_snapshots column, or a derived sum. */
+export type SeriesMetric =
+  | "cpu_usage_percent"
+  | "cpu_user_percent"
+  | "cpu_system_percent"
+  | "cpu_iowait_percent"
+  | "cpu_steal_percent"
+  | "load_1"
+  | "load_5"
+  | "load_15"
+  | "logical_cores"
+  | "memory_usage_percent"
+  | "memory_total_gb"
+  | "memory_used_gb"
+  | "memory_available_gb"
+  | "swap_usage_percent"
+  | "swap_total_gb"
+  | "swap_used_gb"
+  | "swap_in_mb_s"
+  | "swap_out_mb_s"
+  | "disk_usage_percent"
+  | "disk_total_gb"
+  | "disk_used_gb"
+  | "disk_free_gb"
+  | "disk_read_mb_s"
+  | "disk_write_mb_s"
+  | "disk_read_iops"
+  | "disk_write_iops"
+  | "disk_inodes_total"
+  | "disk_inodes_used"
+  | "disk_inodes_usage_percent"
+  | "upload_mb_s"
+  | "download_mb_s"
+  /** Derived: read + write IOPS per snapshot; null when either is missing. */
+  | "disk_iops"
+  /** Derived: read + write MB/s per snapshot; null when either is missing. */
+  | "disk_mb_s"
+
+export interface SeriesMetricInfo {
+  name: SeriesMetric
+  unit: string | null
+  derived: boolean
+  /** Non-null values of this metric in the window (not the same as `samples`). */
+  available: number
+}
+
+/** A stretch with no snapshots, with the same rules as an investigation's gaps. */
+export interface SeriesGap {
+  start: string
+  end: string
+  seconds: number
+}
+
+/** One actual snapshot. Timestamps carry microseconds; match exact snapshots by id. */
+export interface RawSeriesPoint {
+  timestamp: string
+  snapshot_id: number
+  /** Metric name -> value; null when the snapshot did not have it (never 0). */
+  values: Record<string, number | null>
+}
+
+/** One metric within one bucket; avg/min/max are null when count is 0. */
+export interface BucketStats {
+  avg: number | null
+  min: number | null
+  max: number | null
+  count: number
+}
+
+export interface BucketSeriesPoint {
+  start: string
+  /** The last bucket ends at the window end, so it may be shorter. */
+  end: string
+  /** Every snapshot in the bucket, with or without values for the requested metrics. */
+  samples: number
+  values: Record<string, BucketStats>
+}
+
+interface MetricSeriesBase {
+  hostname: string
+  start: string
+  end: string
+  expected_interval_seconds: number
+  /** max(1, floor(window seconds / expected interval)), as for investigations. */
+  expected_samples: number
+  /** Snapshots actually stored in [start, end). Coverage = samples / expected_samples. */
+  samples: number
+  metrics: SeriesMetricInfo[]
+  /** At most 500 (the largest, in time order); gap_count and total_gap_seconds cover all. */
+  gaps: SeriesGap[]
+  gap_count: number
+  total_gap_seconds: number
+  gaps_truncated: boolean
+}
+
+/** Raw when the actual snapshots fit in max_points, otherwise fixed-length buckets. */
+export type MetricSeriesResponse =
+  | (MetricSeriesBase & { resolution: "raw"; bucket_seconds: null; points: RawSeriesPoint[] })
+  | (MetricSeriesBase & { resolution: "bucketed"; bucket_seconds: number; points: BucketSeriesPoint[] })
