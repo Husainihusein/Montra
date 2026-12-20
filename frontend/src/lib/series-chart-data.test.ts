@@ -35,6 +35,14 @@ describe("raw series", () => {
     expect(data.domain).toEqual([at(0), at(900)])
   })
 
+  it("carries the window's totals, counting every gap even when only some are listed", () => {
+    const response = rawSeries([rawPoint(1, 0, { cpu_usage_percent: 1 })], {
+      gaps: [gapAt(6, 900)], gap_count: 2, total_gap_seconds: 900, gaps_truncated: true,
+    })
+    const data = toChartData(response)
+    expect([data.samples, data.expectedSamples, data.gapCount, data.totalGapSeconds]).toEqual([1, 150, 2, 900])
+  })
+
   it("keeps a missing value as null, never 0", () => {
     const data = toChartData(rawSeries([rawPoint(1, 0, { cpu_usage_percent: null }), rawPoint(2, 6, { cpu_usage_percent: 0 })]))
     expect(values(data.rows)).toEqual([null, 0])

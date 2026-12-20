@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest"
 import type { EvidenceRef, Finding } from "@/api/types"
 import {
   INVESTIGATION_MAX_POINTS,
+  MAX_LINES_PER_CHART,
   availableRanges,
+  chartGroups,
   chartableMetrics,
   groupByUnit,
   locateSnapshot,
@@ -214,6 +216,28 @@ describe("groupByUnit", () => {
       ["%", ["memory_usage_percent", "swap_usage_percent"]],
       ["MB/s", ["swap_in_mb_s"]],
       [null, ["load_1"]],
+    ])
+  })
+})
+
+describe("chartGroups", () => {
+  it("draws one chart per unit when no unit has more lines than colours", () => {
+    const groups = chartGroups([
+      metricInfo("disk_read_iops", { unit: "IOPS" }),
+      metricInfo("disk_write_iops", { unit: "IOPS" }),
+      metricInfo("disk_iops", { unit: "IOPS" }),
+      metricInfo("cpu_iowait_percent", { unit: "%" }),
+    ])
+    expect(groups.map((group) => group.metrics.length)).toEqual([3, 1])
+  })
+
+  it("splits a unit with more lines than series colours into further charts of that unit", () => {
+    const names = ["cpu_usage_percent", "cpu_user_percent", "cpu_system_percent", "cpu_iowait_percent"] as const
+    const groups = chartGroups(names.map((name) => metricInfo(name)))
+    expect(MAX_LINES_PER_CHART).toBe(3)
+    expect(groups.map((group) => [group.unit, group.metrics.map((metric) => metric.name)])).toEqual([
+      ["%", ["cpu_usage_percent", "cpu_user_percent", "cpu_system_percent"]],
+      ["%", ["cpu_iowait_percent"]],
     ])
   })
 })

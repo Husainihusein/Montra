@@ -172,6 +172,24 @@ export function groupByUnit(metrics: SeriesMetricInfo[]): UnitGroup[] {
   return groups
 }
 
+/** At most this many lines share one chart: one per validated series colour (--chart-1..3). */
+export const MAX_LINES_PER_CHART = 3
+
+/**
+ * The charts to draw: metrics grouped by unit (one y axis each, never two), and a group with more
+ * lines than there are series colours split into further charts of the same unit. No finding
+ * cites more than three metrics of one unit today; the split keeps colours from ever repeating.
+ */
+export function chartGroups(metrics: SeriesMetricInfo[]): UnitGroup[] {
+  return groupByUnit(metrics).flatMap((group) => {
+    const charts: UnitGroup[] = []
+    for (let index = 0; index < group.metrics.length; index += MAX_LINES_PER_CHART) {
+      charts.push({ unit: group.unit, metrics: group.metrics.slice(index, index + MAX_LINES_PER_CHART) })
+    }
+    return charts
+  })
+}
+
 /**
  * When the investigation window now holds a different number of snapshots than the
  * investigation used (snapshots that arrived after it ran), both counts; otherwise undefined.

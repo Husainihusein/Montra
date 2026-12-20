@@ -62,6 +62,22 @@ export function seriesAxis(unit: string | null, maxValue: number): SeriesAxis {
   }
 }
 
+/** A length of time for gap descriptions: "45 s", "3 min 20 s", "2 h 5 min", "3 d 4 h". */
+export function formatDuration(seconds: number): string {
+  const total = Math.round(seconds)
+  if (total < 60) return `${total} s`
+  const days = Math.floor(total / 86_400)
+  const hours = Math.floor((total % 86_400) / 3600)
+  const minutes = Math.floor((total % 3600) / 60)
+  const rest = total % 60
+  const parts =
+    days > 0 ? [[days, "d"], [hours, "h"]] : hours > 0 ? [[hours, "h"], [minutes, "min"]] : [[minutes, "min"], [rest, "s"]]
+  return parts
+    .filter(([value], index) => index === 0 || value !== 0)
+    .map(([value, unit]) => `${value} ${unit}`)
+    .join(" ")
+}
+
 const HOUR_MS = 3_600_000
 const DAY_MS = 24 * HOUR_MS
 

@@ -53,9 +53,14 @@ export interface SeriesChartData {
   /** The requested window [start, end) in ms: the x axis always shows all of it. */
   domain: [number, number]
   rows: ChartRow[]
+  /** Snapshots stored in the window, and how many a healthy agent would have sent. */
+  samples: number
+  expectedSamples: number
   /** The gaps the response listed (at most 500, the largest). */
   gaps: GapSpan[]
+  /** Every gap, listed or not. */
   gapCount: number
+  totalGapSeconds: number
   gapsTruncated: boolean
 }
 
@@ -126,8 +131,11 @@ export function toChartData(response: MetricSeriesResponse, options: ChartDataOp
     bucketSeconds: response.bucket_seconds,
     domain: [Date.parse(response.start), Date.parse(response.end)],
     rows: merged,
+    samples: response.samples,
+    expectedSamples: response.expected_samples,
     gaps,
     gapCount: response.gap_count,
+    totalGapSeconds: response.total_gap_seconds,
     gapsTruncated: response.gaps_truncated,
   }
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { NOT_RECORDED, formatSeriesValue, seriesAxis, timeTickFormatter } from "@/lib/series-format"
+import { NOT_RECORDED, formatDuration, formatSeriesValue, seriesAxis, timeTickFormatter } from "@/lib/series-format"
 
 describe("formatSeriesValue", () => {
   it.each([
@@ -72,5 +72,21 @@ describe("timeTickFormatter", () => {
     const label = timeTickFormatter(72 * 3_600_000)(time)
     expect(label).toBe(local.toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }))
     expect(label).toContain(String(local.getDate()))
+  })
+})
+
+describe("formatDuration", () => {
+  it.each([
+    [0, "0 s"],
+    [45, "45 s"],
+    [24.4, "24 s"],
+    [60, "1 min"],
+    [200, "3 min 20 s"],
+    [3600, "1 h"],
+    [7500, "2 h 5 min"],
+    [86_400, "1 d"],
+    [3 * 86_400 + 4 * 3600 + 59, "3 d 4 h"],
+  ])("%s s reads as %s", (seconds, expected) => {
+    expect(formatDuration(seconds)).toBe(expected)
   })
 })
