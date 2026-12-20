@@ -76,10 +76,13 @@ WSL2_VIRTUAL_DISK = (
     "Windows."
 )
 CONTAINER_OVERLAY = (
-    "Inside a container, `/` is usually an overlay filesystem. Its free space is that of the host "
-    "filesystem holding the container's writable layer, shared with images and other containers "
-    "on that host. Volumes mounted into the container are separate filesystems and are not "
-    "measured here."
+    "Inside a container, `/` is usually an overlay filesystem, and what `df` reports for it "
+    "depends on how container storage is set up. With the common overlay2 driver and no size "
+    "limit, it usually shows the host filesystem holding the container's writable layer, shared "
+    "with images and other containers. A per-container size quota, such as overlay2 on XFS with "
+    "project quotas, another storage driver such as btrfs, ZFS or devicemapper, or a rootless "
+    "setup can report a different size and free space. Volumes mounted into the container are "
+    "separate filesystems and are not measured here."
 )
 SPACE_IS_NOT_PERFORMANCE = (
     "A full filesystem is a capacity problem, not a speed problem: it makes writes fail, not "
@@ -133,7 +136,7 @@ CHECK_SPACE_NOW = Step(
         ),
         Reading(
             if_you_see="`overlay` as the Filesystem.",
-            it_could_mean="This is a container's layered filesystem. Its space is shared with the host's images and other containers.",
+            it_could_mean="This is a container's layered filesystem. Its space is often shared with the host's images and other containers, unless the container has its own size quota or a different storage driver.",
         ),
     ],
 )
@@ -275,8 +278,11 @@ ONE_OFF_FILES = Hypothesis(
 )
 SHARED_LAYER = Hypothesis(
     statement="The agent runs in a container, and the host's storage for images and container layers is what is filling up.",
-    confirm=["`df` shows `overlay` for `/` inside the container."],
-    rule_out=["`df` shows a real device, such as `/dev/sda1`, for `/`."],
+    confirm=["`df` shows `overlay` for `/` inside the container, with the size of the host filesystem that holds container storage."],
+    rule_out=[
+        "`df` shows a real device, such as `/dev/sda1`, for `/`.",
+        "The container has its own storage quota, so `df` shows the container's own size rather than the host's.",
+    ],
 )
 
 FIND_WHAT_GREW = Action(

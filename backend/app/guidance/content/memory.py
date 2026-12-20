@@ -1,10 +1,10 @@
 """Guidance for memory findings: memory pressure and swap.
 
 The two rules separate questions that are easy to mix up. Memory pressure asks whether little
-memory was available, which Montra measures from available memory, so page cache that Linux can
-reclaim never counts as used. Swap asks whether memory was being read back from swap: swap that
-is merely allocated, or holds idle pages, costs nothing. Neither rule sees OOM kills or
-container memory limits directly, so the guidance shows where to look for them.
+memory was available, which Montra measures from available memory, so most page cache that
+Linux can reclaim does not count as used. Swap asks whether memory was being read back from
+swap: swap merely occupied by idle pages slows nothing, while swap activity can. Neither rule
+sees OOM kills or container memory limits directly, so the guidance shows where to look for them.
 """
 
 from app.guidance.content.evidence import (
@@ -73,8 +73,10 @@ SWAP_ACTIVITY_MEASURED = [
 USED_VS_AVAILABLE = (
     "Montra's memory usage is the share of memory that is not available: total minus available, "
     "divided by total. Free memory is not the measure. Linux fills spare memory with page cache, "
-    "and the kernel counts the part it can reclaim as available, so a machine with almost no "
-    "free memory can still have plenty available."
+    "and the kernel's estimate of available memory includes much of the cache it could reclaim, "
+    "so a machine with almost no free memory can still have plenty available. Not all cache "
+    "counts as available: some is kept back, and shared memory and tmpfs files cannot be "
+    "dropped."
 )
 CONTAINER_SEES_HOST = (
     "Inside a container, the agent normally reads the memory of the whole host or virtual "
@@ -87,8 +89,8 @@ WSL2_VM_MEMORY = (
 )
 OOM_NOT_RECORDED = (
     "Montra does not record OOM kills. A kill frees memory at once, so the chart may show usage "
-    "dropping right after a peak; the OOM kill count and the kernel log say whether a process was "
-    "ended."
+    "dropping right after a peak. The kernel log says whether and when a process was ended; the "
+    "OOM kill count only says whether any kill happened since boot."
 )
 SAMPLED_MEMORY = (
     "Memory is read once per sample, about every six seconds, so a spike shorter than that, "
@@ -99,8 +101,10 @@ PROCESS_LIST_IS_NOW = (
     "window and has since exited or been killed will not appear."
 )
 ALLOCATED_IS_NOT_ACTIVE = (
-    "Swap in use is not swapping. Pages can sit in swap for days at no cost; only reading them "
-    "back in (swap-in) makes programs wait."
+    "Swap in use is not swapping: pages can sit in swap for days without slowing anything. "
+    "Activity is what costs. Swap-in stalls the program that needs a page until it is read back. "
+    "Swap-out and the reclaim around it use disk bandwidth and CPU time, and under heavy pressure "
+    "they can stall programs too."
 )
 ZRAM_NOTE = (
     "If swap is zram, swapping costs CPU time to compress pages instead of disk I/O, but programs "
@@ -172,7 +176,7 @@ OOM_KILLS_SINCE_BOOT = Step(
     readings=[
         Reading(
             if_you_see="A number above 0.",
-            it_could_mean="At least one process was killed. The kernel log, such as `journalctl -k` or `dmesg`, gives the time and process, so you can see whether it was during the window.",
+            it_could_mean="At least one process was killed at some point since boot. The count is a running total for the whole system, with no times or process names, so it cannot say whether a kill happened in the window. The kernel log, such as `journalctl -k` or `dmesg`, has the time and process of each kill.",
         ),
         Reading(
             if_you_see="0.",
@@ -250,7 +254,7 @@ SWAP_IN_NOW = Step(
         ),
         Reading(
             if_you_see="`si` at 0, `so` above 0.",
-            it_could_mean="The kernel is moving idle pages out to make room. That costs little until those pages are needed again.",
+            it_could_mean="The kernel is moving pages out to make room. Light swap-out rarely slows programs, but heavy swap-out competes for the disk and is part of reclaim, which can stall programs when pressure is high.",
         ),
         Reading(
             if_you_see="`si` and `so` at 0.",
@@ -486,15 +490,17 @@ HIGH_USAGE = Variant(
     understand=Understand(
         meaning=[
             "Memory usage stayed high for most of the window, but the kernel was not regularly reading pages back from swap.",
-            "Memory was nearly all in use, but programs were not yet waiting for it. Little room was left for new work or a sudden increase.",
+            "Memory was nearly all in use, but without regular swap-in there is no sign in this finding that programs were waiting for it. Little room was left for new work or a sudden increase.",
         ],
         measured=PRESSURE_MEASURED,
     ),
     learn=Learn(
         focus=[
             USED_VS_AVAILABLE,
-            "Without swap-in, high usage means full, not overloaded. The risk is what happens next: "
-            "a further increase leads to swapping or, without swap, straight to the OOM killer.",
+            "Without swap-in, high usage most likely means full rather than overloaded, though "
+            "reclaim can still stall programs, for example when dropped file cache has to be read "
+            "again; memory pressure shows whether it does. The risk is what happens next: a further "
+            "increase leads to swapping or, without swap, straight to the OOM killer.",
             "If usage stayed at or above the critical level, very little was left: a short spike "
             "between samples could have ended in an OOM kill.",
         ],
@@ -509,8 +515,8 @@ HIGH_USAGE = Variant(
     ),
     resolve=Resolve(
         summary=(
-            "Nothing is slowed down yet, so there is time to find out what holds the memory and "
-            "whether it keeps growing."
+            "There is no sign of swapping yet, so there is time to find out what holds the memory "
+            "and whether it keeps growing. Check memory pressure to be sure nothing is stalling."
         ),
         actions=[FIND_CONSUMERS, RESTART_LEAKING_SERVICE, REDUCE_DEMAND, ADD_MEMORY],
     ),
@@ -562,7 +568,7 @@ MEMORY_AVAILABLE = Variant(
     understand=Understand(
         meaning=[
             "Plenty of memory stayed available throughout the window.",
-            "Low free memory in `free -h` would not change that: Montra counts cache the kernel can reclaim as available.",
+            "Low free memory in `free -h` would not change that, because most reclaimable cache is counted as available.",
         ],
         measured=["memory_usage_percent.mean", "memory_usage_percent.max", "memory_available_gb.min"],
     ),
@@ -616,7 +622,7 @@ HEAVY_SWAPPING = Variant(
     ),
     learn=Learn(
         focus=[
-            ALLOCATED_IS_NOT_ACTIVE + " This finding is about swap-in, the part that hurts.",
+            ALLOCATED_IS_NOT_ACTIVE + " This finding is about swap-in, the clearest sign that programs are waiting.",
             "Swap-in and swap-out together, window after window, means memory is being pushed out "
             "and pulled back repeatedly. The memory pressure finding shows whether available memory "
             "was low at the same time.",
@@ -755,7 +761,7 @@ IDLE_PAGES = Variant(
     understand=Understand(
         meaning=[
             "Some swap was in use, but pages were rarely read back.",
-            "Idle pages parked in swap cost nothing. The kernel moved memory that was not being used out of the way, which leaves more room for cache.",
+            "Idle pages parked in swap slow nothing while they stay there. The kernel moved memory that was not being used out of the way, which leaves more room for cache.",
         ],
         measured=["swap_used_gb.latest", "swap_usage_percent.latest", "swap_in_mb_s.mean", "swap_in_mb_s.fraction_at_or_above_0.1"],
     ),
@@ -830,7 +836,7 @@ SWAP_USAGE_MISSING = Variant(
     ),
     learn=Learn(
         focus=[
-            "What hurts is reading pages back from swap, and that was judged. How much swap holds "
+            "Reading pages back from swap, the clearest sign of harm, was judged. How much swap holds "
             "only tells you whether some memory was moved out earlier, and Montra does not guess it "
             "from incomplete readings.",
         ],

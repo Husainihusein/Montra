@@ -346,3 +346,21 @@ def test_swap_in_use_is_never_presented_as_swapping() -> None:
         assert all(action.kind == "advice" for action in (variant.resolve.actions if variant.resolve else []))
     idle = next(item for item in guide_for("memory.swap").variants if item.id == "idle-pages-in-swap")
     assert "swap-in" in " ".join(texts(idle)).lower()
+
+
+def test_memory_guidance_qualifies_page_cache_and_swap_costs() -> None:
+    """Available memory includes much, not all, reclaimable cache; swap activity, not only
+    swap-in, can stall programs; the OOM count is not a record of when or what was killed."""
+    text = " ".join(text for rule_id in ("memory.pressure", "memory.swap") for text in texts(guide_for(rule_id)))
+
+    for claim in ("never counts as used", "only reading them back", "the part that hurts", "What hurts", "cost nothing"):
+        assert claim not in text, claim
+    assert "Not all cache counts as available" in text
+    assert "Swap-out and the reclaim around it" in text
+    assert "no times or process names" in text
+
+
+def test_container_overlay_text_is_qualified() -> None:
+    text = " ".join(texts(guide_for("disk.space")))
+
+    assert "storage driver" in text and "size quota" in text

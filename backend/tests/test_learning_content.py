@@ -294,12 +294,75 @@ def test_reading_findings_describes_check_outcomes_as_conditions() -> None:
     assert "passed" not in text.lower()
 
 
-def test_linux_memory_v2_only_adds_commands() -> None:
-    """Version 2 adds OOM and cgroup commands; everything version 1 says is unchanged."""
+def test_linux_memory_v2_adds_commands_and_corrects_page_cache() -> None:
+    """Version 2 adds OOM and cgroup commands and qualifies how available memory treats cache;
+    everything else version 1 says is unchanged, and version 1 itself stays as it was."""
     first, second = LESSONS.get("linux-memory", 1), LESSONS.get("linux-memory", 2)
+    changed = {"version", "commands", "how_montra_measures", "status_guidance"}
 
-    assert second.model_dump(exclude={"version", "commands"}) == first.model_dump(exclude={"version", "commands"})
+    assert second.model_dump(exclude=changed) == first.model_dump(exclude=changed)
     assert second.commands[: len(first.commands)] == first.commands
     assert [command.id for command in second.commands[len(first.commands):]] == [
-        "oom-kill-count", "cgroup-memory-limit", "cgroup-memory-events", "cgroup-memory-stat",
+        "oom-kill-count", "cgroup-membership", "cgroup-memory-limit", "cgroup-memory-events", "cgroup-memory-stat",
+    ]
+    assert second.how_montra_measures[1:] == first.how_montra_measures[1:]
+    assert {key: text for key, text in second.status_guidance.items() if key != "ok"} == {
+        key: text for key, text in first.status_guidance.items() if key != "ok"
+    }
+    assert "never counts as used" in first.how_montra_measures[0]
+
+
+def test_linux_memory_v2_does_not_claim_all_cache_is_excluded() -> None:
+    text = " ".join([*LESSONS.get("linux-memory", 2).how_montra_measures, *LESSONS.get("linux-memory", 2).status_guidance.values()])
+
+    assert "never counts as used" not in text and "does not count reclaimable cache as used" not in text
+    assert "MemAvailable" in text and "tmpfs" in text
+
+
+def command(key: str, command_id: str, version: int | None = None):
+    return next(item for item in LESSONS.get(key, version).commands if item.id == command_id)
+
+
+def command_text(item) -> str:
+    return " ".join([
+        item.purpose, item.healthy_looks_like, *item.look_for,
+        *(field.meaning for field in item.output_fields), *(field.look_for or "" for field in item.output_fields),
+        *(note.note for note in item.environment_notes),
+    ])
+
+
+def test_oom_kill_count_is_described_as_a_cumulative_system_wide_total() -> None:
+    text = command_text(command("linux-memory", "oom-kill-count"))
+
+    assert "cumulative" in text and "whole system" in text
+    assert "no times and no process names" in text
+    assert "not necessarily in the window" in text
+
+
+def test_cgroup_commands_explain_paths_root_v1_and_hierarchy() -> None:
+    membership = command_text(command("linux-memory", "cgroup-membership"))
+    events = command_text(command("linux-memory", "cgroup-memory-events"))
+    stat = command_text(command("linux-memory", "cgroup-memory-stat"))
+    limit = command_text(command("linux-memory", "cgroup-memory-limit"))
+
+    assert command("linux-memory", "cgroup-membership").template == "cat /proc/self/cgroup"
+    assert "/proc/PID/cgroup" in membership and "cgroup v1" in membership
+    assert "root cgroup" in limit and "container's own cgroup" in limit
+    for text in (membership, events, stat, limit):
+        assert "memory.limit_in_bytes" in text, "every cgroup command explains the v1 layout"
+    assert "hierarchical" in events and "memory.events.local" in events
+    assert "may not exist at the root cgroup" in stat
+
+
+def test_iowait_and_disk_v2_no_longer_says_9p_waits_count_as_iowait() -> None:
+    old = command_text(command("iowait-and-disk", "findmnt-network", 1))
+    new = command_text(command("iowait-and-disk", "findmnt-network", 2))
+    first, second = LESSONS.get("iowait-and-disk", 1), LESSONS.get("iowait-and-disk", 2)
+
+    assert "Waiting on them also counts as iowait" in old, "version 1 is kept as it was"
+    assert "also counts as iowait" not in new
+    assert "not counted as iowait" in new and "9p" in new
+    assert second.model_dump(exclude={"version", "commands"}) == first.model_dump(exclude={"version", "commands"})
+    assert [item for item in second.commands if item.id != "findmnt-network"] == [
+        item for item in first.commands if item.id != "findmnt-network"
     ]

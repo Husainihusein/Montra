@@ -439,4 +439,34 @@ IOWAIT_AND_DISK = Lesson(
     related=["iowait", "disk-io"],
 )
 
-LESSONS = (DISK_SPACE, INODES, DISK_IO, IOWAIT_AND_DISK)
+# Version 2 corrects the findmnt-network command: waits on a network or shared filesystem do not
+# always count as iowait (9p waits do not on 6.x and older kernels, which includes WSL2's
+# kernels at the time of writing). Everything else is unchanged; v1 stays as it was.
+_FINDMNT_V1 = next(command for command in IOWAIT_AND_DISK.commands if command.id == "findmnt-network")
+FINDMNT_NETWORK_V2 = Command(
+    **{
+        **{field: getattr(_FINDMNT_V1, field) for field in Command.model_fields},
+        "purpose": (
+            "Lists mounted network and shared filesystems. No local disk shows waits on them, and "
+            "whether those waits count as iowait depends on the filesystem and the kernel."
+        ),
+        "look_for": [
+            "A network mount in use by the slow programs: a slow or unreachable server shows up as D-state processes, and for NFS usually as iowait too.",
+            "`9p` mounts: on 6.x and older kernels their waits are not counted as iowait, so they can slow programs and raise the load average without raising iowait.",
+        ],
+        "environment_notes": [
+            EnvironmentNote(environment="wsl2", note="Windows drives (/mnt/c and others) are 9p mounts. Programs working on files under /mnt/c are much slower than on the Linux filesystem. That waiting does not appear on the root disk, and on WSL2's 6.x kernels it is not counted as iowait either."),
+        ],
+    }
+)
+IOWAIT_AND_DISK_V2 = Lesson(
+    **{
+        **{field: getattr(IOWAIT_AND_DISK, field) for field in Lesson.model_fields},
+        "version": 2,
+        "commands": [
+            FINDMNT_NETWORK_V2 if command.id == "findmnt-network" else command for command in IOWAIT_AND_DISK.commands
+        ],
+    }
+)
+
+LESSONS = (DISK_SPACE, INODES, DISK_IO, IOWAIT_AND_DISK, IOWAIT_AND_DISK_V2)
