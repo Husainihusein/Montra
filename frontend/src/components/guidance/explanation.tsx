@@ -1,7 +1,7 @@
 import { CircleHelp, Gauge, Lightbulb, type LucideIcon } from "lucide-react"
 import type { ReactNode } from "react"
 
-import type { Hypothesis, MeasuredValue } from "@/api/types"
+import type { Hypothesis, MeasuredValue, Reading } from "@/api/types"
 import { formatObservation } from "@/lib/findings"
 
 import { Prose } from "./prose"
@@ -19,8 +19,9 @@ const KINDS = {
   cause: { label: "Possible cause", note: "Not confirmed: check it before acting on it.", icon: CircleHelp },
 } satisfies Record<string, { label: string; note: string; icon: LucideIcon }>
 
-function Block({ kind, children }: { kind: keyof typeof KINDS; children: ReactNode }) {
-  const { label, note, icon: Icon } = KINDS[kind]
+function Block({ kind, note: noteOverride, children }: { kind: keyof typeof KINDS; note?: string; children: ReactNode }) {
+  const { label, note: defaultNote, icon: Icon } = KINDS[kind]
+  const note = noteOverride ?? defaultNote
   return (
     <section aria-label={label} className="flex min-w-0 flex-col gap-1.5 rounded-md border-l-2 border-l-foreground/30 py-1 pl-3">
       <p className="flex flex-wrap items-baseline gap-x-2 text-xs">
@@ -94,5 +95,35 @@ function Checks({ title, items }: { title: string; items: string[] }) {
         ))}
       </ul>
     </div>
+  )
+}
+
+/**
+ * How to read one command's output: possible results and what each could mean. Labelled as
+ * interpretation, and worded as possibilities, never as conclusions.
+ */
+export function ReadingsBlock({ command, readings }: { command: ReactNode; readings: Reading[] }) {
+  return (
+    <Block kind="interpretation" note="What a result could mean, not a conclusion.">
+      <p className="text-sm">When you run {command}:</p>
+      <ul className="flex flex-col gap-2 text-sm">
+        {readings.map((reading) => (
+          <li key={reading.if_you_see} className="flex flex-col gap-0.5">
+            <span>
+              <span className="font-medium">If you see </span>
+              <Prose text={reading.if_you_see} />
+            </span>
+            <span className="text-muted-foreground">
+              It could mean: <Prose text={reading.it_could_mean} />
+            </span>
+            {reading.next && (
+              <span className="text-muted-foreground">
+                Next: <Prose text={reading.next} />
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Block>
   )
 }

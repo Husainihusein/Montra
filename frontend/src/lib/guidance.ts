@@ -1,4 +1,4 @@
-import type { ActionKind, EnvironmentNote } from "@/api/types"
+import type { ActionKind, EnvironmentNote, GuidedStages, InvestigationStatus } from "@/api/types"
 
 /** How each kind of action is described. The label never relies on colour. */
 export const ACTION_KIND_COPY: Record<ActionKind, { label: string; description: string }> = {
@@ -33,3 +33,19 @@ export const COMMAND_PRESENT_NOTE =
 
 /** Shown with every action: Montra explains, it never acts. */
 export const NOT_EXECUTED_NOTE = "Montra never runs this. Any change is made by you, on your machine."
+
+/** Interpret has something to show: how to read the steps, possible causes or limitations. */
+export function hasInterpretation(stages: GuidedStages): boolean {
+  const { hypotheses, limitations } = stages.interpret
+  return stages.investigate.length > 0 || hypotheses.length > 0 || limitations.length > 0
+}
+
+/**
+ * Whether Resolve is shown (approved status-dependent behaviour): never for a healthy finding,
+ * which needs no remedy; for info and unknown even without actions, since their summary sets
+ * expectations ("usually nothing to fix", "get the evidence back"); otherwise when there are actions.
+ */
+export function showsResolve(status: InvestigationStatus, resolve: GuidedStages["resolve"]): boolean {
+  if (resolve === null || status === "ok") return false
+  return status === "info" || status === "unknown" || resolve.actions.length > 0
+}

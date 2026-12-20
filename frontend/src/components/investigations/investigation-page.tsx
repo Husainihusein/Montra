@@ -12,6 +12,7 @@ import { FindingList } from "@/components/investigations/finding-list"
 import { InvestigationHeader } from "@/components/investigations/investigation-header"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useGuidanceState } from "@/hooks/use-guidance"
 import { useInvestigation } from "@/hooks/use-investigations"
 import { parseChartRange, rangeSearch } from "@/lib/evidence-charts"
 import { defaultFinding, evidenceFinding, HEALTH_CATEGORIES, healthFindings } from "@/lib/findings"
@@ -86,6 +87,8 @@ function InvestigationView({ investigation }: { investigation: InvestigationResp
   const selected = visible.find((finding) => finding.rule_id === params.get("finding")) ?? defaultFinding(visible)
   // Captured once, so chart windows (and their cache keys) don't move while the page is open.
   const [loadTimeMs] = useState(() => Date.now())
+  // Requested by the finding's database id, not its rule id.
+  const guidance = useGuidanceState(investigation.id, selected?.id)
 
   // Move focus to the detail only after the user picks a finding (not on first load).
   const headingRef = useRef<HTMLHeadingElement>(null)
@@ -141,6 +144,12 @@ function InvestigationView({ investigation }: { investigation: InvestigationResp
                   loadTimeMs={loadTimeMs}
                 />
               }
+              guidance={guidance}
+              relatedLinks={{
+                href: (ruleId) => hrefFor({ finding: ruleId }),
+                onSelect: () => (userSelected.current = true),
+              }}
+              now={loadTimeMs}
             />
           )}
         </div>
