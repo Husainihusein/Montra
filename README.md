@@ -57,6 +57,7 @@ montra/
 │   ├── app/
 │   │   ├── main.py           # FastAPI application, GET / and GET /health
 │   │   ├── metrics.py        # Metrics API: models, POST, GET latest/history
+│   │   ├── metric_series/    # GET series: one host's metrics over a window (raw or bucketed)
 │   │   ├── thresholds.py     # Health thresholds and investigation limits (single source of truth)
 │   │   ├── investigations/   # Evidence, rules, engine, storage and API for investigations
 │   │   ├── models.py         # SQLAlchemy tables (metric_snapshots, servers)
@@ -64,6 +65,7 @@ montra/
 │   ├── alembic/              # Database migrations (0001–0005)
 │   ├── alembic.ini
 │   ├── tests/                # pytest tests (no database needed)
+│   │   └── integration/      # opt-in tests against a dedicated PostgreSQL test database
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/
@@ -150,6 +152,7 @@ backend needs no CORS configuration.
 | POST | `/api/v1/metrics` | Store a snapshot from the agent → `202 {"status": "accepted", "hostname": ...}` |
 | GET | `/api/v1/metrics/latest?hostname=` | Newest snapshot (optionally for one host); `404` if none |
 | GET | `/api/v1/metrics/history?limit=&hostname=` | Newest `limit` snapshots (default 100, max 1000), oldest first |
+| GET | `/api/v1/metrics/series?hostname=&metric=&metric=&start=&end=&max_points=` | One host's metrics over `[start, end)` (timezone required, at most 7 days, 1–8 metrics, `max_points` 10–2000, default 500): the actual snapshots when they fit, otherwise fixed-length buckets with avg/min/max; reporting gaps listed, missing values `null`; `404` for an unknown host |
 | GET | `/api/v1/thresholds` | Health thresholds: `{"cpu": {"warning": 75, "critical": 90}, "memory": ..., "disk": ...}` |
 | POST | `/api/v1/investigations` | Investigate a host: `{"hostname", "scope": "all"\|"cpu"\|"memory"\|"disk"\|"network", "window_minutes": 5–1440 (15), "window_end"?}` → `201` with findings; `404` for an unknown host |
 | GET | `/api/v1/investigations?hostname=&limit=` | Recent investigations, newest first (summaries; default 20, max 100) |
@@ -157,6 +160,12 @@ backend needs no CORS configuration.
 
 Timestamps are ISO 8601 in UTC. Interactive documentation is at
 <http://127.0.0.1:8000/docs>.
+
+Metric series example (encode `+` in an offset as `%2B`, or use `Z`):
+
+```bash
+curl -s 'http://127.0.0.1:8000/api/v1/metrics/series?hostname=web-01&metric=cpu_usage_percent&metric=disk_iops&start=2026-12-19T10:00:00Z&end=2026-12-19T10:15:00Z'
+```
 
 ## Running tests
 
@@ -172,4 +181,27 @@ npm test            # Vitest + React Testing Library
 npm run typecheck   # TypeScript
 npm run lint        # ESLint
 npm run build       # production build into frontend/dist
+```
+
+### Optional: PostgreSQL integration tests
+
+`backend/tests/integration/` checks the metric series SQL on a real server.
+Without `MONTRA_TEST_DATABASE_URL` these tests are skipped. They only ever run
+against a **dedicated test database**, never Montra's own: the run stops
+unless the database name ends in `_test`, it differs from `DATABASE_URL`'s
+host/port/database, the server confirms a `_test` name, and the marker table
+below exists. Every test is rolled back, so even the test database keeps no
+rows. Set it up once:
+
+```bash
+docker compose exec postgres createdb -U montra montra_test
+docker compose exec postgres psql -U montra -d montra_test \
+  -c "CREATE TABLE montra_test_database_marker (purpose text NOT NULL DEFAULT 'pytest only');"
+```
+
+Then, from `backend/` (the tests apply the migrations to that database):
+
+```bash
+MONTRA_TEST_DATABASE_URL='postgresql+psycopg://montra:<password>@localhost:5433/montra_test' \
+  python -m pytest -m postgres
 ```

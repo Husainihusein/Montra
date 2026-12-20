@@ -10,7 +10,7 @@ marked **Planned** has not been implemented.
 │ Monitoring agent     │  Python + psutil, one per Linux machine
 └──────────┬───────────┘
            │ HTTP POST /api/v1/metrics (JSON, every ~6 s)
-┌──────────▼───────────┐        HTTP GET /api/v1/metrics/latest|history
+┌──────────▼───────────┐        HTTP GET /api/v1/metrics/latest|history|series
 │ Backend API          │◄──────────────────────────────────┐
 │ FastAPI + SQLAlchemy │                                    │
 └──────────┬───────────┘                         ┌──────────┴───────────┐
@@ -41,7 +41,8 @@ Why this approach:
 
 **Current state:** `app/metrics.py` is the first feature module (its Pydantic
 models, conversion functions and endpoints, on one `APIRouter`), and
-`app/thresholds.py` the second. `app/main.py` creates the application and
+`app/thresholds.py` the second. `app/investigations/`, `app/learning/` and
+`app/metric_series/` are packages with the same layering. `app/main.py` creates the application and
 includes the routers. Database setup lives in
 `app/database.py` and the SQLAlchemy tables in `app/models.py`.
 
@@ -104,7 +105,8 @@ includes the routers. Database setup lives in
   oldest first for charts.
 - `snapshots_in_window_query(hostname, start, end)` returns one host's
   snapshots in a half-open time range `[start, end)`, oldest first. It is
-  not exposed as an endpoint yet; it is the basis for investigation windows.
+  the basis for investigation windows; charts use the metric series API
+  below, which follows the same window rules.
   A time window (rather than "the last N rows") means an agent outage shows
   up as missing data instead of silently pulling in older samples. Both
   times must be timezone-aware, so nothing depends on the database
@@ -119,6 +121,76 @@ includes the routers. Database setup lives in
   always closed. The engine is created on first use, so the app imports
   without `DATABASE_URL` (tests need no database).
 - The database URL comes only from the `DATABASE_URL` environment variable.
+
+## Metric series API: Implemented
+
+`GET /api/v1/metrics/series` (`app/metric_series/`) returns one host's
+metrics over a window, for evidence charts and any other chart. It is
+read-only and does not depend on the investigations package.
+
+```text
+GET /api/v1/metrics/series?hostname=web-01&metric=cpu_iowait_percent&metric=disk_iops
+    &start=2026-12-19T10:00:00Z&end=2026-12-19T10:15:00Z[&max_points=500]
+```
+
+- **Metrics:** an allowlist (`catalog.py`) named after `metric_snapshots`
+  columns, so names match an evidence reference's `metric`. Derived
+  `disk_iops` and `disk_mb_s` are per-snapshot read + write sums; SQL `a + b`
+  is NULL when either side is, so a missing source never gives half a value.
+  Cumulative byte counters, text columns and per-interface JSONB are not
+  offered.
+- **Window:** `[start, end)` like investigations; both need a timezone; at
+  most 7 days; `end` no later than now + 60 s (a later end would report a
+  trailing gap that hasn't happened). Responses are UTC with microseconds.
+- **Raw or bucketed.** When `expected_samples ≤ max_points` the raw query
+  reads up to `max_points + 1` rows; if they fit, the response is the actual
+  snapshots, each with `snapshot_id` (JavaScript dates drop microseconds, so
+  the id is what matches a finding's peak snapshot). Otherwise the window is
+  split into fixed buckets: the smallest of 10 s, 15 s, 20 s, 30 s, 1, 2, 3,
+  5, 10, 15, 20, 30 min, 1, 2, 3, 4, 6, 8, 12, 24 h giving at most
+  `max_points` buckets (24 h → 180 s, 480 buckets; 7 days → 30 min). Buckets
+  keep avg, min and max, so spikes survive; values are never decimated or
+  interpolated.
+- **Bucket SQL:** `generate_series(start, end, step) AS g(bucket_start)`
+  lists every bucket; snapshots grouped by `date_bin(step, timestamp, start)`
+  are LEFT JOINed onto it, so empty buckets appear with `samples = 0`,
+  counts 0 and null values. A snapshot exactly on a boundary belongs to the
+  later bucket; the last bucket ends at `end`. Steps are built with
+  `make_interval(secs => n)`: a Python `timedelta` of 86 400 s is sent as
+  `1 day`, which shifts by an hour across a DST change in `timestamptz`
+  arithmetic.
+- **Missing data, never filled in:** no snapshots → `gaps` (and empty
+  buckets); a snapshot without the metric → `null`, with `available`
+  counting the non-null values; a host that never reported → `404`.
+  `samples` is every stored snapshot in the window in both modes, and
+  `expected_samples` is `max(1, floor(window / 6 s))`, the investigation
+  formula. Coverage (`samples / expected_samples`) is left to the client.
+- **Gaps** follow `EvidenceBundle.gaps` exactly (parity-tested): more than
+  3 × 6 s apart, edges included, an empty window is one whole-window gap
+  however short. Bucketed mode gets exact gap edges from a `lag()` query
+  rather than bucket edges. At most 500 are listed (the largest, ties by
+  earlier start, returned in time order); `gap_count` and
+  `total_gap_seconds` cover all of them.
+- **Consistency:** the request reads in a `REPEATABLE READ, READ ONLY`
+  transaction, so its several queries see the same data while agents
+  insert, and PostgreSQL refuses any write.
+- **Indexes:** every query filters `hostname` and the time range, served by
+  `ix_metric_snapshots_hostname_timestamp`; no new index or migration. Only
+  the requested columns are read. Measured with `EXPLAIN (ANALYZE,
+  BUFFERS)` on 300k rows (3 hosts × 7 days): a 15-minute raw window 0.6 ms
+  and a 24-hour bucketed window 17 ms (both via the index); a 7-day window
+  for one host is a third of the table, so PostgreSQL rightly scans it
+  sequentially (165 ms). The gap query orders by timestamp alone (equal
+  timestamps are 0 s apart in any order), which lets it read the index in
+  order without sorting.
+- **Frontend:** `getMetricSeries` and `useMetricSeries` (60 s stale time,
+  not infinite: a late snapshot can still land in a past window, because
+  timestamps come from the agent's clock).
+- **Tests:** pure rules, compiled SQL and the endpoint need no database.
+  `tests/integration/` runs the SQL on PostgreSQL when
+  `MONTRA_TEST_DATABASE_URL` is set, only after four checks identify a
+  dedicated test database (name ends in `_test`, not `DATABASE_URL`'s
+  target, server-reported name, marker table), each test rolled back.
 
 ## Investigation engine: Implemented (API only)
 
@@ -237,7 +309,7 @@ POST /api/v1/investigations
 | From | To | Protocol | Status |
 |------|----|----------|--------|
 | Monitoring agent | Backend | HTTP, JSON (`POST /api/v1/metrics`) | Implemented |
-| Frontend | Backend | HTTP, JSON (`GET /api/v1/metrics/...`) | Implemented |
+| Frontend | Backend | HTTP, JSON (`GET /api/v1/metrics/...`, including `/series`) | Implemented |
 | Backend | Database | PostgreSQL protocol (SQLAlchemy, psycopg 3) | Implemented |
 
 ## Not yet in scope
