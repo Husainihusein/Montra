@@ -18,7 +18,7 @@ from app.guidance.schemas import (
     Understand,
     Variant,
 )
-from app.guidance.selection import check_outcome, select_variant
+from app.guidance.selection import check_outcome, key_matches, select_variant
 from app.investigations.schemas import Check, Finding
 
 VMSTAT = CommandRef(lesson="load-average", command="vmstat-run-queue")
@@ -266,3 +266,44 @@ def test_registry_lookup_by_finding() -> None:
     assert (match.guide.rule_id, match.variant.id) == ("cpu.load", "v")
     assert registry.for_finding(finding(rule_version=2)) is None
     assert registry.for_finding(finding(status="ok")) is None
+
+
+# --- Wildcard references (rules that name checks per subject) ------------------------------
+
+
+def test_key_matches_one_whole_segment() -> None:
+    assert key_matches("interface.*.errors", "interface.eth0.errors")
+    assert key_matches("interface.*.errors", "interface.docker0.errors")
+    assert not key_matches("interface.*.errors", "interface.eth0.errors_total")
+    assert not key_matches("interface.*.errors", "interface.eth0.sub.errors")
+    assert not key_matches("interface.*.errors", "disk.eth0.errors")
+    assert key_matches("load_1.mean", "load_1.mean")
+    assert not key_matches("load_1.mean", "load_1xmean")
+
+
+def test_a_wildcard_condition_is_met_when_any_matching_check_has_the_outcome() -> None:
+    subject = guide([variant("errors", checks={"interface.*.errors": "not_met"}), variant("fallback")])
+
+    clean_and_faulty = finding(checks=[("interface.eth0.errors", True), ("interface.wlan0.errors", False)])
+    all_clean = finding(checks=[("interface.eth0.errors", True), ("interface.wlan0.errors", True)])
+    not_judged = finding(checks=[("interface.eth0.errors", None)])
+
+    assert select_variant(subject, clean_and_faulty).id == "errors"
+    assert select_variant(subject, all_clean).id == "fallback"
+    assert select_variant(subject, not_judged).id == "fallback"
+    assert select_variant(subject, finding()).id == "fallback"
+
+
+def test_a_wildcard_can_require_that_no_subject_matches() -> None:
+    subject = guide([variant("none", checks={"interface.*.errors": "absent"}), variant("fallback")])
+
+    assert select_variant(subject, finding()).id == "none"
+    assert select_variant(subject, finding(checks=[("interface.eth0.errors", True)])).id == "fallback"
+
+
+@pytest.mark.parametrize("reference", ["interface.eth*.errors", "interface.*.*", "*.eth0.errors", "interface.**.errors"])
+def test_malformed_wildcards_are_rejected(reference) -> None:
+    with pytest.raises(ValidationError):
+        Condition(statuses=["warning"], checks={reference: "met"})
+    with pytest.raises(ValidationError):
+        Understand(meaning=["M"], measured=[reference])

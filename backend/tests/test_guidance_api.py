@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from app.guidance.resolve import placeholder_values
 from app.guidance.schemas import CURRENT_STATE_NOTE
+from app.investigations.evidence import InterfaceSample
 from app.investigations.router import utc_now
 from app.investigations.schemas import EvidenceRef
 from app.learning.registry import LESSONS
@@ -205,16 +206,34 @@ def test_ok_finding_has_nothing_to_fix(db_session: MagicMock) -> None:
 # --- Findings without guidance --------------------------------------------------------------
 
 
-def test_rules_without_guidance_fall_back_to_the_lesson(db_session: MagicMock) -> None:
-    # Network guidance covers only unknown findings until content batch 3.
-    record = stored_investigation(db_session, make_samples(150))
-    network = next(finding for finding in record.findings if finding.rule_id == "network.errors_drops")
+def test_network_measured_values_show_the_most_severe_interface(db_session: MagicMock) -> None:
+    interfaces = lambda i: (InterfaceSample("eth0", 0, 0, 0, 0), InterfaceSample("docker0", 0, 1 if i % 2 else 0, 0, 0))
+    record = stored_investigation(db_session, make_samples(150, interfaces=interfaces))
 
-    body = guidance(network.id).json()
+    body = guidance(finding_id(record, "network.errors_drops")).json()
+    stages = body["guidance"]
 
-    assert body["guidance"] is None
-    assert body["lesson"]["key"] == "network-errors"
-    assert body["lesson_guidance"] == LESSONS.get("network-errors").status_guidance[network.status]
+    assert body["status"] == "critical"
+    assert stages["variant"] == "frequent-errors"
+    keys = [item["key"] for item in stages["understand"]["measured"]]
+    assert keys == [
+        "interface.docker0.errors_total",
+        "interface.docker0.error_interval_share",
+        "interface.docker0.drops_total",
+        "interface.docker0.intervals",
+    ]
+    # Two interfaces: commands keep the placeholder instead of guessing one.
+    assert all(step["command"]["values"] == {} for step in stages["investigate"])
+
+
+def test_network_commands_name_the_only_interface(db_session: MagicMock) -> None:
+    record = stored_investigation(db_session, make_samples(150, interfaces=lambda i: (InterfaceSample("eth0", 1 if i % 2 else 0, 0, 0, 0),)))
+
+    stages = guidance(finding_id(record, "network.errors_drops")).json()["guidance"]
+
+    filled = [step["command"]["values"] for step in stages["investigate"] if "{interface}" in step["command"]["command"]["template"]]
+    assert filled and all(values == {"interface": "eth0"} for values in filled)
+    assert [item["key"] for item in stages["understand"]["measured"]][0] == "interface.eth0.errors_total"
 
 
 def test_findings_from_other_rule_versions_fall_back_to_the_lesson(db_session: MagicMock) -> None:

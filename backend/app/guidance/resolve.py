@@ -25,7 +25,8 @@ from app.guidance.responses import (
     ResolvedUnderstand,
 )
 from app.guidance.schemas import CURRENT_STATE_NOTE, CommandRef, FindingGuide, Variant
-from app.investigations.schemas import EvidenceRef, StoredFinding
+from app.guidance.selection import key_matches
+from app.investigations.schemas import EvidenceRef, Observation, StoredFinding
 from app.learning.registry import LESSONS, LessonRegistry
 from app.learning.safety import PLACEHOLDER
 from app.learning.schemas import Lesson, PlaceholderKind, placeholder_value_is_safe
@@ -54,6 +55,12 @@ def placeholder_values(refs: list[EvidenceRef]) -> dict[PlaceholderKind, str]:
         for kind, values in candidates.items()
         if len(values) == 1 and placeholder_value_is_safe(kind, next(iter(values)))
     }
+
+
+def first_observation(observations: list[Observation], key: str) -> Observation | None:
+    """The observation a measured key names. A key with a `*` segment gets the first match in the
+    finding's order: rules that judge several subjects list the most severe one first."""
+    return next((observation for observation in observations if key_matches(key, observation.key)), None)
 
 
 class GuidanceResolver:
@@ -88,7 +95,6 @@ class GuidanceResolver:
 
     def _stages(self, guide: FindingGuide, variant: Variant, finding: StoredFinding, findings: list[StoredFinding]) -> GuidedStages:
         values = placeholder_values(finding.evidence_refs)
-        observations = {observation.key: observation for observation in finding.observations}
         by_rule = {other.rule_id: other for other in findings}
         lesson_keys = variant.learn.lessons or [finding.lesson_key]
         return GuidedStages(
@@ -98,9 +104,9 @@ class GuidanceResolver:
                 meaning=variant.understand.meaning,
                 # A key missing from an older stored finding is left out, never shown as a value.
                 measured=[
-                    MeasuredValue(**observations[key].model_dump(include=set(MeasuredValue.model_fields)))
+                    MeasuredValue(**observation.model_dump(include=set(MeasuredValue.model_fields)))
                     for key in variant.understand.measured
-                    if key in observations
+                    if (observation := first_observation(finding.observations, key)) is not None
                 ],
             ),
             learn=ResolvedLearn(

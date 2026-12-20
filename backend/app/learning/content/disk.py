@@ -469,4 +469,22 @@ IOWAIT_AND_DISK_V2 = Lesson(
     }
 )
 
-LESSONS = (DISK_SPACE, INODES, DISK_IO, IOWAIT_AND_DISK, IOWAIT_AND_DISK_V2)
+# Version 3 stops listing SMB with NFS as a source of iowait: NFS waits usually count as iowait,
+# but that is not established for SMB (cifs) waits. Everything else is as in version 2.
+_SMB_CLAIM = "disk, a network filesystem (NFS, SMB) or swap on a different device. That is why Montra "
+assert sum(_SMB_CLAIM in text for text in IOWAIT_AND_DISK_V2.concept) == 1
+IOWAIT_AND_DISK_V3 = Lesson(
+    **{
+        **{field: getattr(IOWAIT_AND_DISK_V2, field) for field in Lesson.model_fields},
+        "version": 3,
+        "concept": [
+            text.replace(
+                "a network filesystem (NFS, SMB)",
+                "a network filesystem such as NFS (SMB waits may not be counted as iowait)",
+            )
+            for text in IOWAIT_AND_DISK_V2.concept
+        ],
+    }
+)
+
+LESSONS = (DISK_SPACE, INODES, DISK_IO, IOWAIT_AND_DISK, IOWAIT_AND_DISK_V2, IOWAIT_AND_DISK_V3)

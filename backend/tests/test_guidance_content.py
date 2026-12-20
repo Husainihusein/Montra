@@ -11,6 +11,7 @@ import pytest
 
 from app.guidance.registry import GUIDES
 from app.guidance.schemas import ContentModel, FindingGuide
+from app.guidance.selection import key_matches
 from app.investigations.evidence import InterfaceSample
 from app.investigations.rules import ALL_RULES
 from app.investigations.rules.common import RuleSpec
@@ -153,6 +154,31 @@ SCENARIOS = {
         ("older agent", OLD_AGENT, "unknown", "not-enough-data"),
     ],
     "network.errors_drops": [
+        ("errors in half the intervals", make_evidence(make_samples(
+            150, interfaces=lambda i: (InterfaceSample("eth0", 2 if i % 2 else 0, 0, 0, 0),),
+        )), "critical", "frequent-errors"),
+        ("frequent errors on a bridge only", make_evidence(make_samples(
+            150, interfaces=lambda i: (InterfaceSample("eth0", 0, 0, 0, 0), InterfaceSample("docker0", 0, 1 if i % 3 == 0 else 0, 0, 0)),
+        )), "critical", "frequent-errors"),
+        ("errors in one interval", make_evidence(make_samples(
+            150, interfaces=lambda i: (InterfaceSample("eth0", 3 if i == 40 else 0, 0, 0, 0),),
+        )), "warning", "errors-seen"),
+        ("frequent drops on one interface, one error on another", make_evidence(make_samples(
+            150, interfaces=lambda i: (InterfaceSample("eth0", 0, 0, 5 if i % 2 else 0, 0), InterfaceSample("wlan0", 1 if i == 7 else 0, 0, 0, 0)),
+        )), "warning", "errors-seen"),
+        ("drops in half the intervals", make_evidence(make_samples(
+            150, interfaces=lambda i: (InterfaceSample("eth0", 0, 0, 0, 4 if i % 2 else 0),),
+        )), "warning", "frequent-drops"),
+        ("frequent drops while another interface has no interval", make_evidence(make_samples(
+            150, interfaces=lambda i: (InterfaceSample("eth0", 0, 0, 4 if i % 2 else 0, 0), InterfaceSample("tun0", None, None, None, None)),
+        )), "warning", "frequent-drops"),
+        ("drops in a few intervals", make_evidence(make_samples(
+            150, interfaces=lambda i: (InterfaceSample("eth0", 0, 0, 1 if i in (10, 90) else 0, 0),),
+        )), "info", "occasional-drops"),
+        ("clean counters", make_evidence(make_samples(150)), "ok", "clean-interfaces"),
+        ("clean counters on several interfaces", make_evidence(make_samples(
+            150, interfaces=(InterfaceSample("eth0", 0, 0, 0, 0), InterfaceSample("wg0", 0, 0, 0, 0)),
+        )), "ok", "clean-interfaces"),
         ("only loopback or container links", make_evidence(make_samples(150, interfaces=())), "unknown", "no-interface-measured"),
         ("no complete interval yet", make_evidence(make_samples(
             150, interfaces=(InterfaceSample("eth0", None, None, None, None),),
@@ -161,10 +187,6 @@ SCENARIOS = {
     ],
 }
 
-# Findings whose rule has guidance for other statuses only: they keep the lesson's guidance.
-LESSON_FALLBACKS = [
-    ("network.errors_drops", make_evidence(make_samples(150)), "ok"),
-]
 
 
 def run(rule: RuleSpec, evidence) -> Finding:
@@ -212,7 +234,8 @@ def test_each_scenario_selects_the_expected_variant(rule_id, name) -> None:
     assert match.variant.id == expected
     # Measurements shown as confirmed must exist in this very finding.
     observed = {observation.key for observation in finding.observations}
-    assert set(match.variant.understand.measured) <= observed
+    for key in match.variant.understand.measured:
+        assert any(key_matches(key, name) for name in observed), key
 
 
 @pytest.mark.parametrize("rule_id", sorted(SCENARIOS))
@@ -227,7 +250,8 @@ def test_selection_uses_only_checks_the_rule_emits(rule_id) -> None:
     emitted = {check.id for _, finding, _, _ in scenario_findings(rule_id) for check in finding.reasoning}
     referenced = {check_id for variant in guide_for(rule_id).variants for check_id in variant.when.checks}
 
-    assert referenced <= emitted
+    for check_id in referenced:
+        assert any(key_matches(check_id, emitted_id) for emitted_id in emitted), check_id
 
 
 @pytest.mark.parametrize("rule_id", sorted(SCENARIOS))
@@ -278,15 +302,6 @@ def test_actions_are_conditional_and_never_change_things_from_a_metric_alone() -
                 assert action.when.strip(), f"{rule_id}/{variant.id}/{action.id} has no condition"
                 if action.kind == "disruptive":
                     assert action.example_command is None
-
-
-@pytest.mark.parametrize(("rule_id", "evidence", "status"), LESSON_FALLBACKS, ids=[f"{r} {s}" for r, _, s in LESSON_FALLBACKS])
-def test_statuses_without_guidance_fall_back_to_the_lesson(rule_id, evidence, status) -> None:
-    finding = run(RULES[rule_id], evidence)
-
-    assert finding.status == status
-    assert status not in guide_for(rule_id).statuses
-    assert GUIDES.for_finding(finding) is None
 
 
 @pytest.mark.parametrize("rule_id", sorted(SCENARIOS))
@@ -364,3 +379,44 @@ def test_container_overlay_text_is_qualified() -> None:
     text = " ".join(texts(guide_for("disk.space")))
 
     assert "storage driver" in text and "size quota" in text
+
+
+def network_text(variant_ids) -> str:
+    guide = guide_for("network.errors_drops")
+    return " ".join(text for variant in guide.variants if variant.id in variant_ids for text in texts(variant))
+
+
+def test_network_guidance_never_claims_montra_measures_traffic_or_the_path() -> None:
+    text = network_text({variant.id for variant in guide_for("network.errors_drops").variants})
+    for claim in ["Montra measured latency", "Montra measures latency", "Montra measured throughput", "bandwidth was", "link was congested"]:
+        assert claim not in text
+    # Where traffic or the path could be assumed, the guidance says what is not measured.
+    assert "do not measure traffic volume, link speed or latency" in network_text({"frequent-drops", "clean-interfaces"})
+    assert "clean counters do not mean the network works end to end" in network_text({"frequent-errors", "clean-interfaces"})
+
+
+def test_network_guidance_separates_errors_drops_directions_and_interfaces() -> None:
+    problems = network_text({"frequent-errors", "errors-seen", "frequent-drops"})
+    assert "adds receive and transmit together" in problems
+    assert "Errors and drops are different" in network_text({"frequent-errors"})
+    assert "most severe one" in problems
+    assert "loopback" in network_text({"clean-interfaces"}) and "at most 16" in network_text({"clean-interfaces"})
+    assert "Cables, connectors and duplex only apply to physical cards" in network_text({"frequent-errors", "errors-seen"})
+
+
+def test_physical_fixes_are_prose_only_and_tuning_is_advice() -> None:
+    for variant in guide_for("network.errors_drops").variants:
+        for action in variant.resolve.actions if variant.resolve else []:
+            assert action.example_command is None
+            if action.id in {"replace-cable-or-port", "fix-negotiation"}:
+                assert action.kind == "disruptive"
+            if action.id == "plan-buffer-tuning":
+                assert action.kind == "advice"
+
+
+def test_smb_is_never_listed_as_a_source_of_iowait_alongside_nfs() -> None:
+    for rule_id in GUIDES.rule_ids():
+        for variant in guide_for(rule_id).variants:
+            for text in texts(variant):
+                if "SMB" in text and "iowait" in text:
+                    assert "not established" in text or "may not" in text, f"{rule_id}/{variant.id}: {text}"

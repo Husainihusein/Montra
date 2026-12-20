@@ -6,14 +6,14 @@ in the tests) instead of showing a learner a broken step.
 
 from dataclasses import dataclass
 
-from app.guidance.content import cpu, disk, evidence, memory, unknown
+from app.guidance.content import cpu, disk, evidence, memory, network
 from app.guidance.schemas import CommandRef, FindingGuide, Variant
 from app.guidance.selection import select_variant
 from app.investigations.rules import ALL_RULES
 from app.investigations.schemas import Finding
 from app.learning.registry import LESSONS, LessonRegistry
 
-CONTENT_MODULES = (evidence, cpu, memory, disk, unknown)
+CONTENT_MODULES = (evidence, cpu, memory, disk, network)
 # Lessons whose commands are about evidence collection: the only ones an unknown finding may
 # send a learner to, because an unknown finding says nothing about the host itself.
 EVIDENCE_LESSON_CATEGORIES = {"basics", "evidence"}

@@ -165,4 +165,91 @@ NETWORK_ERRORS = Lesson(
     related=["reading-findings"],
 )
 
-LESSONS = (NETWORK_ERRORS,)
+# Version 2 adds read-only commands to see every interface and its direction-by-direction
+# counters, what kind of interface the measured one is, and per-connection latency and
+# retransmissions. The explanation, terms and existing commands are unchanged.
+PROC_NET_DEV = Command(
+    id="proc-net-dev",
+    template="cat /proc/net/dev",
+    purpose="Lists every interface in this network namespace with its counters since boot, receive and transmit side by side.",
+    example_output=(
+        "Inter-|   Receive                                                |  Transmit\n"
+        " face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n"
+        "    lo: 52113   601    0    0    0     0          0         0    52113     601    0    0    0     0       0          0\n"
+        "  eth0: 9182736451 7741203 1204 318 0  7          0     20114 1203948112 3301228    0    0    0     0       0          0\n"
+        "docker0: 81230  1022    0   12    0     0          0         0   402116    1630    0    0    0     0       0          0"
+    ),
+    output_fields=[
+        OutputField(field="Interface names", meaning="Every interface this shell can see: physical cards, loopback, bridges, VPN and tunnel interfaces, and container links.", look_for="Which of them Montra reports: the agent leaves out `lo` and `veth*`, and lists at most 16."),
+        OutputField(field="Receive errs / drop", meaning="Damaged packets received, and received packets discarded. On most kernels the drop column also includes packets the card missed.", look_for="Receive problems point to the link, the sender or this machine not keeping up."),
+        OutputField(field="Transmit errs / drop", meaning="Packets that failed to send, and packets discarded before sending, for example because a queue was full.", look_for="Transmit problems point to this machine's side: driver, queue or link."),
+        OutputField(field="bytes / packets", meaning="Traffic since boot in each direction.", look_for="Run it twice and subtract to get a rate; there is no rate here."),
+    ],
+    look_for=[
+        "Montra adds receive and transmit together. This file shows which direction the errors or drops were in.",
+        "Run it twice a minute apart: only counters that grow matter now.",
+    ],
+    healthy_looks_like="errs and drop at 0, or not growing, on the interfaces that carry traffic.",
+    environment_notes=[
+        EnvironmentNote(environment="container", note="Inside a container this shows the container's own network namespace, usually eth0 and lo. With host networking it shows the host's interfaces instead."),
+        EnvironmentNote(environment="wsl2", note="In WSL2's default NAT mode this shows the virtual eth0, not Windows' adapters. Other networking modes can show different interfaces."),
+    ],
+)
+
+IP_LINK_DETAILS = Command(
+    id="ip-link-details",
+    template="ip -d link show {interface}",
+    purpose="Shows what kind of interface it is, such as a physical card, bridge, veth container link or tunnel, along with its state and MTU.",
+    example_output=(
+        "5: wg0: <POINTOPOINT,NOARP,UP,LOWER_UP> mtu 1420 qdisc noqueue state UNKNOWN mode DEFAULT group default qlen 1000\n"
+        "    link/none  promiscuity 0 allmulti 0 minmtu 0 maxmtu 2147483552\n"
+        "    wireguard addrgenmode none numtxqueues 1 numrxqueues 1"
+    ),
+    output_fields=[
+        OutputField(field="Type on the third line", meaning="The kind of virtual interface, such as `bridge`, `veth`, `vlan`, `vxlan`, `tun` or `wireguard`. A physical card usually has no such word.", look_for="A virtual type: its counters describe software, not a cable."),
+        OutputField(field="state", meaning="Whether the link is up. `UNKNOWN` is normal for loopback and many tunnels."),
+        OutputField(field="mtu", meaning="The largest packet the interface sends.", look_for="A smaller MTU than the path needs can cause drops or stalls on tunnels."),
+        OutputField(field="parentbus / parentdev", meaning="The bus a card hangs off. `vmbus` means a Hyper-V virtual card, as on WSL2."),
+    ],
+    look_for=[
+        "In the example, wg0 is a WireGuard tunnel: its errors and drops come from the tunnel software and the path beneath it, not a cable.",
+    ],
+    healthy_looks_like="Not applicable: this identifies the interface.",
+    environment_notes=[
+        EnvironmentNote(environment="wsl2", note="WSL2's eth0 shows `parentbus vmbus`: a Hyper-V virtual card."),
+    ],
+)
+
+SS_TCP_INFO = Command(
+    id="ss-tcp-info",
+    template="ss -tin",
+    purpose="Shows each open TCP connection with its round-trip time and how many segments it had to send again.",
+    example_output=(
+        "State  Recv-Q Send-Q    Local Address:Port      Peer Address:Port\n"
+        "ESTAB  0      0           192.0.2.10:52814    198.51.100.7:443\n"
+        "\t cubic wscale:7,7 rto:248 rtt:44.1/9.8 mss:1448 cwnd:10 bytes_sent:812004 retrans:0/37 segs_out:1260 segs_in:930"
+    ),
+    output_fields=[
+        OutputField(field="rtt", meaning="Smoothed round-trip time and its variation, in milliseconds.", look_for="Much higher than usual for the same peer: delay somewhere on the path."),
+        OutputField(field="retrans", meaning="Segments being re-sent now / re-sent in total on this connection.", look_for="A total that is a noticeable share of segs_out: packets to or from that peer are being lost."),
+        OutputField(field="Send-Q / Recv-Q", meaning="Data waiting to be acknowledged by the peer, or waiting for the program to read it.", look_for="A growing Send-Q: the path or the peer is not keeping up."),
+    ],
+    look_for=[
+        "Retransmissions to one peer only: the problem is on the path to that peer or at its end, not this machine's interface.",
+        "Retransmissions to every peer: look closer to this machine, at its interface, link or first router.",
+    ],
+    healthy_looks_like="rtt steady for each peer, and retrans small compared with segs_out.",
+    environment_notes=[
+        EnvironmentNote(environment="linux", note="Shows connections in this network namespace only. Without root, details of other users' connections may be missing."),
+    ],
+)
+
+NETWORK_ERRORS_V2 = Lesson(
+    **{
+        **{field: getattr(NETWORK_ERRORS, field) for field in Lesson.model_fields},
+        "version": 2,
+        "commands": [*NETWORK_ERRORS.commands, PROC_NET_DEV, IP_LINK_DETAILS, SS_TCP_INFO],
+    }
+)
+
+LESSONS = (NETWORK_ERRORS, NETWORK_ERRORS_V2)

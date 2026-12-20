@@ -27,6 +27,25 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.guidance.action_safety import action_command_problems
 from app.investigations.schemas import STATUS_ORDER, Status
 
+# One segment of a check id or observation key that stands for any subject, for rules that
+# name checks per subject (interface.eth0.errors -> interface.*.errors). A condition on a
+# pattern is met when any matching check has the outcome; a measured pattern shows the first
+# matching observation, which is the rule's most severe subject (rules list it first).
+WILDCARD = "*"
+
+
+def reference_problem(reference: str) -> str | None:
+    """Why a check id or observation key reference is malformed, or None."""
+    parts = reference.split(".")
+    if any("*" in part and part != WILDCARD for part in parts):
+        return f"{reference!r}: a wildcard must be a whole segment"
+    if parts.count(WILDCARD) > 1:
+        return f"{reference!r}: at most one wildcard segment"
+    if parts and parts[0] == WILDCARD:
+        return f"{reference!r}: the first segment must name the subject kind, not a wildcard"
+    return None
+
+
 # Shown with every set of investigation steps: commands report the system now, not the window.
 CURRENT_STATE_NOTE = (
     "These commands show the system as it is now. They cannot show what happened during the "
@@ -64,6 +83,15 @@ class Condition(ContentModel):
     # Check id -> required outcome, e.g. {"cpu_usage.sustained_warning": "not_met"}.
     checks: dict[str, CheckOutcome] = {}
 
+    @field_validator("checks")
+    @classmethod
+    def well_formed_references(cls, checks: dict[str, CheckOutcome]) -> dict[str, CheckOutcome]:
+        for check_id in checks:
+            problem = reference_problem(check_id)
+            if problem:
+                raise ValueError(problem)
+        return checks
+
     @property
     def is_fallback(self) -> bool:
         return not self.checks
@@ -88,8 +116,18 @@ class Understand(ContentModel):
 
     # Plain-language meaning of the engine's conclusion. Shown under the engine's own summary.
     meaning: list[str] = Field(min_length=1, max_length=3)
-    # Observation keys shown as confirmed measurements, in this order.
+    # Observation keys shown as confirmed measurements, in this order. A key with one `*`
+    # segment shows the first matching observation (see WILDCARD).
     measured: list[str] = Field(default=[], max_length=4)
+
+    @field_validator("measured")
+    @classmethod
+    def well_formed_keys(cls, measured: list[str]) -> list[str]:
+        for key in measured:
+            problem = reference_problem(key)
+            if problem:
+                raise ValueError(problem)
+        return measured
 
 
 class Learn(ContentModel):

@@ -366,3 +366,23 @@ def test_iowait_and_disk_v2_no_longer_says_9p_waits_count_as_iowait() -> None:
     assert [item for item in second.commands if item.id != "findmnt-network"] == [
         item for item in first.commands if item.id != "findmnt-network"
     ]
+
+
+def test_network_errors_v2_adds_read_only_commands_and_keeps_v1() -> None:
+    v1 = LESSONS.get("network-errors", 1)
+    v2 = LESSONS.get("network-errors")
+
+    assert v2.version == 2
+    assert [c.id for c in v1.commands] == ["ip-link-stats", "ethtool-link", "ethtool-driver-stats", "nstat-retransmits"]
+    assert [c.id for c in v2.commands][4:] == ["proc-net-dev", "ip-link-details", "ss-tcp-info"]
+    assert {c.template for c in v2.commands[4:]} == {"cat /proc/net/dev", "ip -d link show {interface}", "ss -tin"}
+    assert v2.concept == v1.concept and v2.terms == v1.terms
+
+
+def test_iowait_and_disk_v3_keeps_smb_apart_from_nfs() -> None:
+    v2 = " ".join(LESSONS.get("iowait-and-disk", 2).concept)
+    v3 = " ".join(LESSONS.get("iowait-and-disk", 3).concept)
+
+    assert "(NFS, SMB)" in v2
+    assert "(NFS, SMB)" not in v3
+    assert "SMB waits may not be counted as iowait" in v3

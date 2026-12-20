@@ -876,9 +876,13 @@ NETWORK_MOUNTS = Step(
     why="Lists network and shared filesystems, whose waits never show on a local disk.",
     readings=[
         Reading(
-            if_you_see="NFS or SMB mounts.",
-            it_could_mean="Programs using them depend on a server. NFS waits usually count as iowait, so a slow server is a possible source.",
+            if_you_see="NFS mounts.",
+            it_could_mean="Programs using them depend on a server. NFS waits usually count as iowait, so a slow NFS server is a possible source.",
             next="Check whether the slow programs use files under those mounts.",
+        ),
+        Reading(
+            if_you_see="SMB mounts (type `cifs` or `smb3`).",
+            it_could_mean="Programs using them depend on a server and can block while waiting for it. Whether those waits are counted as iowait is not established, so a slow SMB server may explain slowness and a raised load average without explaining this finding.",
         ),
         Reading(
             if_you_see="Only `9p` mounts, on WSL2.",
@@ -1065,8 +1069,8 @@ ROOT_DISK_QUIET = Variant(
             ),
             Hypothesis(
                 statement="Tasks waited on a network filesystem such as NFS.",
-                confirm=["`findmnt` lists NFS or SMB mounts, and the slow programs use files there."],
-                rule_out=["No NFS or SMB mounts exist. On WSL2, `9p` mounts alone cannot explain the iowait."],
+                confirm=["`findmnt` lists NFS mounts, and the slow programs use files there."],
+                rule_out=["No NFS mounts exist. On WSL2, `9p` mounts alone cannot explain the iowait, and SMB mounts may not either."],
             ),
             Hypothesis(
                 statement="Pages were read back from swap on a device other than the root device.",
