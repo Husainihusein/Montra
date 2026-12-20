@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest"
 
-import type { EvidenceRef, Finding } from "@/api/types"
+import type { EvidenceRef, EvidenceSummary, Finding } from "@/api/types"
 import {
   INVESTIGATION_MAX_POINTS,
   MAX_LINES_PER_CHART,
   availableRanges,
   chartGroups,
+  fallbackGapSeconds,
+  rangeSearch,
+  zoomTarget,
   chartableMetrics,
   groupByUnit,
   locateSnapshot,
@@ -149,6 +152,43 @@ describe("rangeWindow", () => {
 
   it("has no snapshot range without a cited snapshot", () => {
     expect(rangeWindow("snapshot", WINDOW, withRefs([]), LOAD_TIME)).toBeUndefined()
+  })
+})
+
+describe("rangeSearch", () => {
+  it("sets the range and keeps the page's other parameters", () => {
+    const current = new URLSearchParams("category=disk&finding=disk.io_activity")
+    expect(rangeSearch(current, "snapshot")).toBe("?category=disk&finding=disk.io_activity&range=snapshot")
+    expect(rangeSearch(new URLSearchParams("finding=a&range=snapshot"), "context")).toBe("?finding=a&range=context")
+  })
+
+  it("leaves the default range out of the URL", () => {
+    expect(rangeSearch(new URLSearchParams("finding=a&range=context"), "window")).toBe("?finding=a")
+    expect(rangeSearch(new URLSearchParams(), "window")).toBe("?")
+  })
+})
+
+describe("zoomTarget", () => {
+  it("is the first cited snapshot with a usable time", () => {
+    const later = { ...PEAK, snapshot_id: 447 }
+    expect(zoomTarget(withRefs([{ ...PEAK, timestamp: null }, later]))?.snapshotId).toBe(447)
+    expect(zoomTarget(withRefs([ref({ metric: "load_1" })]))).toBeUndefined()
+  })
+})
+
+describe("fallbackGapSeconds", () => {
+  it("uses the investigation's own gap factor times the expected interval", () => {
+    const investigation = makeInvestigation() // limits.gap_factor = 3
+    expect(fallbackGapSeconds(investigation, { expected_interval_seconds: 6 })).toBe(18)
+    const stricter = makeInvestigation({ evidence_summary: { limits: { gap_factor: 2 } } })
+    expect(fallbackGapSeconds(stricter, { expected_interval_seconds: 10 })).toBe(20)
+  })
+
+  it("falls back to the engine default of 3 when no usable factor was stored", () => {
+    const summaries: EvidenceSummary[] = [{}, { limits: {} }, { limits: { gap_factor: 0 } }]
+    for (const evidence_summary of summaries) {
+      expect(fallbackGapSeconds(makeInvestigation({ evidence_summary }), { expected_interval_seconds: 6 })).toBe(18)
+    }
   })
 })
 

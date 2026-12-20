@@ -65,15 +65,18 @@ export function useMetricHistory(
  */
 export const SERIES_STALE_TIME_MS = 60_000
 
+export interface MetricSeriesOptions {
+  refreshInterval?: RefreshInterval
+  /** Overrides the app-wide retry rule, e.g. retryUnlessClientError; omitted keeps the default. */
+  retry?: (failureCount: number, error: Error) => boolean
+}
+
 /**
  * One host's metrics over a window (raw snapshots or buckets). Disabled until `params` is
  * given. Metrics are sorted, so the same set in any order shares one cache entry. No polling
  * unless `refreshInterval` is set (e.g. for a window that ends now).
  */
-export function useMetricSeries(
-  params: MetricSeriesParams | undefined,
-  options: { refreshInterval?: RefreshInterval } = {},
-) {
+export function useMetricSeries(params: MetricSeriesParams | undefined, options: MetricSeriesOptions = {}) {
   const normalized = params && { ...params, metrics: [...params.metrics].sort() }
   return useQuery({
     queryKey: normalized ? metricKeys.series(normalized) : ["metrics", "series", null],
@@ -82,5 +85,6 @@ export function useMetricSeries(
     staleTime: SERIES_STALE_TIME_MS,
     refetchInterval: pollEvery(options.refreshInterval ?? 0),
     placeholderData: keepPreviousData,
+    ...(options.retry && { retry: options.retry }),
   })
 }

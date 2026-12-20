@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import type { MetricSeriesParams } from "@/api/metrics"
 import { SERIES_STALE_TIME_MS, metricKeys, useMetricSeries } from "@/hooks/use-metrics"
+import { retryUnlessClientError } from "@/lib/query-client"
 import { jsonResponse } from "@/test/fixtures"
 
 function setup() {
@@ -86,5 +87,35 @@ describe("useMetricSeries", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(String(fetchMock.mock.calls[1][0])).toContain("max_points=100")
+  })
+
+  describe("retry option", () => {
+    // A client that retries everything twice, immediately, as the app's default would.
+    function retryingSetup() {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: 2, retryDelay: 0 } } })
+      const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      return { wrapper }
+    }
+    const refuse = () => {
+      const fetchMock = vi.fn(async () => jsonResponse({ detail: "bad window" }, 422))
+      vi.stubGlobal("fetch", fetchMock)
+      return fetchMock
+    }
+
+    it("keeps the app-wide retry rule when no option is given", async () => {
+      const fetchMock = refuse()
+      const { result } = renderHook(() => useMetricSeries(PARAMS), { wrapper: retryingSetup().wrapper })
+      await waitFor(() => expect(result.current.isError).toBe(true))
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+    })
+
+    it("uses the given rule, so a refused request is sent once", async () => {
+      const fetchMock = refuse()
+      const { result } = renderHook(() => useMetricSeries(PARAMS, { retry: retryUnlessClientError }), {
+        wrapper: retryingSetup().wrapper,
+      })
+      await waitFor(() => expect(result.current.isError).toBe(true))
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    })
   })
 })

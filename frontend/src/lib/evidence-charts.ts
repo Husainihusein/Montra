@@ -64,7 +64,7 @@ export function snapshotTargets(finding: Pick<Finding, "evidence_refs">): Snapsh
 }
 
 /** The cited snapshot the "around snapshot" range zooms into: the first one with a time. */
-function zoomTarget(finding: Pick<Finding, "evidence_refs">): SnapshotTarget | undefined {
+export function zoomTarget(finding: Pick<Finding, "evidence_refs">): SnapshotTarget | undefined {
   return snapshotTargets(finding).find((target) => target.timestamp !== null && !Number.isNaN(Date.parse(target.timestamp)))
 }
 
@@ -170,6 +170,36 @@ export function groupByUnit(metrics: SeriesMetricInfo[]): UnitGroup[] {
     else groups.push({ unit: metric.unit, metrics: [metric] })
   }
   return groups
+}
+
+/** The URL parameter that holds the chart range; the default range ("window") leaves it out. */
+export const RANGE_PARAM = "range"
+
+/**
+ * The page's query string with the chart range set (or removed, for the default), keeping every
+ * other parameter, e.g. ?category=disk&finding=disk.io_activity&range=snapshot.
+ */
+export function rangeSearch(current: URLSearchParams, range: ChartRange): string {
+  const next = new URLSearchParams(current)
+  if (range === "window") next.delete(RANGE_PARAM)
+  else next.set(RANGE_PARAM, range)
+  const text = next.toString()
+  return text ? `?${text}` : "?"
+}
+
+/** The investigation engine's default gap_factor (a gap is longer than 3 expected intervals). */
+const DEFAULT_GAP_FACTOR = 3
+
+/**
+ * The gap limit in seconds for breaking lines when the response listed only the longest gaps:
+ * the investigation's own gap_factor (from its stored limits) times the expected interval.
+ */
+export function fallbackGapSeconds(
+  investigation: Pick<InvestigationResponse, "evidence_summary">,
+  response: Pick<MetricSeriesResponse, "expected_interval_seconds">,
+): number {
+  const factor = investigation.evidence_summary.limits?.gap_factor
+  return (typeof factor === "number" && factor > 0 ? factor : DEFAULT_GAP_FACTOR) * response.expected_interval_seconds
 }
 
 /** At most this many lines share one chart: one per validated series colour (--chart-1..3). */
