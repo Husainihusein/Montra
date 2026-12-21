@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 
 import psutil
 
-from api_client import send_snapshot
+from api_client import METRICS_URL, send_snapshot
 from linux_metrics import (
     DISK_IO_UNAVAILABLE,
     INODES_UNAVAILABLE,
@@ -336,6 +336,7 @@ def print_report(snapshot: dict) -> None:
 
 def run_monitoring_loop() -> None:
     print(f"Montra agent started. Collecting every {COLLECTION_INTERVAL} seconds.")
+    print(f"Sending snapshots to {METRICS_URL}")
     print("Press Ctrl+C to stop.")
 
     # The previous snapshot, whose counters the next one's rates are calculated from.

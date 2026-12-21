@@ -1,10 +1,40 @@
 """Montra agent: send monitoring snapshots to the Montra backend over HTTP."""
 
 import json
+import os
 import urllib.error
+import urllib.parse
 import urllib.request
+from collections.abc import Mapping
 
-METRICS_URL = "http://127.0.0.1:8000/api/v1/metrics"
+# Where snapshots go unless MONTRA_METRICS_URL says otherwise: a backend run locally with
+# Uvicorn. For the Docker Compose backend, published on port 8001, start the agent with
+#   MONTRA_METRICS_URL=http://127.0.0.1:8001/api/v1/metrics python system_info.py
+DEFAULT_METRICS_URL = "http://127.0.0.1:8000/api/v1/metrics"
+METRICS_URL_ENV = "MONTRA_METRICS_URL"
+
+
+def metrics_url_from_env(environ: Mapping[str, str] = os.environ) -> str:
+    """Return the backend's metrics URL: MONTRA_METRICS_URL if set, else the default.
+
+    An unset or blank variable means the default. Anything else must be an http(s) URL
+    with a host, otherwise ValueError, so a typo stops the agent at start-up instead of
+    failing on every snapshot.
+    """
+    url = environ.get(METRICS_URL_ENV, "").strip()
+    if not url:
+        return DEFAULT_METRICS_URL
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError(
+            f"{METRICS_URL_ENV} must be an http:// or https:// URL with a host, "
+            f"e.g. http://127.0.0.1:8001/api/v1/metrics; got {url!r}"
+        )
+    return url
+
+
+# Read once when the agent starts.
+METRICS_URL = metrics_url_from_env()
 
 # Seconds to wait for the backend before giving up on this snapshot.
 REQUEST_TIMEOUT = 5

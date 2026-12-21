@@ -5,11 +5,24 @@ Run from the agent folder:  python -m unittest test_api_client -v
 
 import io
 import json
+import os
+import subprocess
+import sys
 import unittest
 import urllib.error
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from api_client import METRICS_URL, build_payload, send_snapshot
+from api_client import (
+    DEFAULT_METRICS_URL,
+    METRICS_URL,
+    METRICS_URL_ENV,
+    build_payload,
+    metrics_url_from_env,
+    send_snapshot,
+)
+
+AGENT_DIR = Path(__file__).resolve().parent
 
 SNAPSHOT = {
     "timestamp": "2026-12-17T06:03:28+00:00",
@@ -54,6 +67,64 @@ class TestBuildPayload(unittest.TestCase):
 
         self.assertIn("monotonic_time", SNAPSHOT)
         self.assertIn("counters", SNAPSHOT)
+
+
+class TestMetricsUrl(unittest.TestCase):
+    def test_default_is_the_local_backend_on_port_8000(self) -> None:
+        self.assertEqual(DEFAULT_METRICS_URL, "http://127.0.0.1:8000/api/v1/metrics")
+        self.assertEqual(metrics_url_from_env({}), DEFAULT_METRICS_URL)
+
+    def test_blank_variable_means_the_default(self) -> None:
+        self.assertEqual(metrics_url_from_env({METRICS_URL_ENV: ""}), DEFAULT_METRICS_URL)
+        self.assertEqual(metrics_url_from_env({METRICS_URL_ENV: "   "}), DEFAULT_METRICS_URL)
+
+    def test_variable_overrides_the_default(self) -> None:
+        url = "http://127.0.0.1:8001/api/v1/metrics"
+
+        self.assertEqual(metrics_url_from_env({METRICS_URL_ENV: url}), url)
+        self.assertEqual(metrics_url_from_env({METRICS_URL_ENV: f"  {url}\n"}), url)
+
+    def test_https_is_accepted(self) -> None:
+        url = "https://montra.example.com/api/v1/metrics"
+
+        self.assertEqual(metrics_url_from_env({METRICS_URL_ENV: url}), url)
+
+    def test_invalid_values_are_rejected_with_the_variable_name(self) -> None:
+        for value in ("127.0.0.1:8001/api/v1/metrics", "ftp://127.0.0.1/metrics", "http://", "not a url"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, METRICS_URL_ENV):
+                metrics_url_from_env({METRICS_URL_ENV: value})
+
+    def run_agent_python(self, code: str, env_value: str | None) -> subprocess.CompletedProcess:
+        """Run code in a fresh interpreter, so api_client reads the variable at import."""
+        env = {key: value for key, value in os.environ.items() if key != METRICS_URL_ENV}
+        if env_value is not None:
+            env[METRICS_URL_ENV] = env_value
+        return subprocess.run(
+            [sys.executable, "-c", code], cwd=AGENT_DIR, env=env, capture_output=True, text=True, timeout=30
+        )
+
+    def test_agent_uses_the_default_when_the_variable_is_unset(self) -> None:
+        result = self.run_agent_python("import api_client; print(api_client.METRICS_URL)", None)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), DEFAULT_METRICS_URL)
+
+    def test_agent_posts_to_the_url_from_the_variable(self) -> None:
+        # send_snapshot() without a url argument must use the overridden address.
+        code = (
+            "from unittest.mock import MagicMock, patch\n"
+            "import api_client\n"
+            "response = MagicMock(status=202)\n"
+            "response.__enter__.return_value = response\n"
+            "with patch('api_client.urllib.request.urlopen', return_value=response) as urlopen, "
+            "patch('builtins.print'):\n"
+            "    api_client.send_snapshot({'system': {}})\n"
+            "print(urlopen.call_args.args[0].full_url)\n"
+        )
+        result = self.run_agent_python(code, "http://127.0.0.1:8001/api/v1/metrics")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "http://127.0.0.1:8001/api/v1/metrics")
 
 
 # print is patched so the tests don't clutter the output with agent messages.
