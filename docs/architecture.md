@@ -386,8 +386,49 @@ design, safety model and content rules are in
   filtered by that hostname so charts never mix machines. Gaps in reporting
   break the chart lines instead of bridging them.
 - In development, Vite proxies `/api` to the backend, so no CORS is needed.
-  **Planned:** a production setup (same-origin hosting or backend CORS) and a
-  hosts endpoint for multi-host selection.
+  In Docker, Nginx does the same (see Containers below).
+- **Planned:** a hosts endpoint for multi-host selection.
+
+## Containers (local Docker Compose): Implemented
+
+`compose.yaml` runs three services for one machine; every port is published on
+`127.0.0.1` only.
+
+| Service | Image | Host port | Notes |
+|---|---|---|---|
+| `postgres` | `postgres:18` | 5433 | Data in the `montra_pgdata` volume |
+| `backend` | built from `backend/Dockerfile` (`python:3.14-slim`) | 8001 → 8000 | Uvicorn as a non-root user; starts once PostgreSQL is healthy; `DATABASE_URL` from `.env` points at `postgres:5432` |
+| `frontend` | built from `frontend/Dockerfile` | 8080 | Starts once the backend is healthy |
+
+- **Frontend image:** two stages. `node:24-slim` runs `npm ci` and `npm run build`
+  with `frontend/` as the only build context; the final stage,
+  `nginxinc/nginx-unprivileged:stable-alpine` (non-root, port 8080), holds only
+  `dist/` and `nginx.conf`: no Node, source code or environment files.
+- **Same origin through Nginx.** The browser talks only to the frontend;
+  `location /api/` forwards requests to `backend:8000` on the Compose network
+  with path and query unchanged, as Vite's proxy does in development. The
+  frontend code and the backend stay unchanged: no build-time API URL, no CORS.
+- **Backend looked up per request.** Nginx resolves `backend` through Docker's
+  DNS (`127.0.0.11`) when requests arrive, not once at startup, so it starts
+  while the backend is down (API calls get `502`) and follows the backend to a
+  new address when its container is recreated. The `Host` header keeps the
+  browser's port and Nginx's own redirects are relative, so redirects stay
+  correct whatever host port is published.
+- **Routing and caching.** Unknown paths fall back to `index.html` for React
+  Router; `/assets/` (content-hashed names) is cached for a year and a missing
+  asset is a real `404`; `index.html` is always revalidated.
+- **Secrets** come from `.env` at run time; `.env` and `.env.*` are excluded
+  from both build contexts and ignored by Git.
+- **Migrations** are run by hand: `docker compose exec backend alembic upgrade head`.
+- **The agent is not containerised.** It measures the machine it runs on, so it
+  stays a host process. In a container it would see the container's filesystem,
+  network and hostname (a new random hostname, and so a new "host" in Montra, at
+  every recreation), and report host CPU and memory while ignoring container
+  limits. Seeing the host would need host networking, host namespaces and a
+  read-only mount of `/`, which removes most isolation. With Docker Desktop on
+  WSL2 even that shows Docker's own virtual machine, not the user's distro. The
+  agent reaches the backend container through its published port:
+  `MONTRA_METRICS_URL=http://127.0.0.1:8001/api/v1/metrics`.
 
 ## Investigation visualisation: Implemented
 
@@ -564,8 +605,10 @@ renders the section only when given one. `InvestigationView` builds
 ## Not yet in scope
 
 Authentication, alerts and notifications, server registration, data
-retention, a production deployment (containerizing the backend and frontend,
-serving the built frontend), and CI/CD.
+retention, a production deployment (TLS, hosting beyond one machine, automatic
+migrations), and continuous deployment. Continuous integration exists: GitHub
+Actions runs the backend, agent and frontend checks and validates the Compose
+file on every push to `main`.
 
 ## Architecture assessment
 
@@ -579,20 +622,21 @@ Known architectural debt and limitations, none of which blocks local use:
 
 - **Security for deployment.** No authentication: `POST /api/v1/metrics`
   accepts any snapshot from anyone who can reach the backend. Safe only while
-  the backend listens on localhost (Uvicorn's default). PostgreSQL is
-  published on `127.0.0.1:5433` only.
-- **Agent.** The backend URL is a constant in `agent/api_client.py`, so the
-  agent runs on the backend's machine; failed sends are dropped, with no retry
-  or buffer.
+  the backend listens on localhost (Uvicorn's default). Compose publishes
+  PostgreSQL, the backend and the frontend on `127.0.0.1` only.
+- **Agent.** The backend URL defaults to `http://127.0.0.1:8000/api/v1/metrics`
+  and can be changed with `MONTRA_METRICS_URL`; without authentication the
+  agent should still only send to a backend on its own machine. Failed sends
+  are dropped, with no retry or buffer.
 - **Hosts.** Hosts are identified by the hostname string in each snapshot. The
   `servers` table exists but is unused, and there is no hosts endpoint, so the
   dashboard shows only the most recently reporting host.
 - **Data growth.** No retention: snapshots accumulate (about 14,400 per host
   per day). Queries stay fast through the host/time index, but storage grows
   without bound.
-- **Frontend delivery.** No production serving setup (development proxy only),
-  and the main JavaScript bundle is about 850 kB minified (262 kB gzipped);
-  Vite warns above 500 kB.
+- **Frontend delivery.** The production build is served by Nginx in Docker
+  (local use only), and the main JavaScript bundle is about 850 kB minified
+  (262 kB gzipped); Vite warns above 500 kB.
 - **Duplicated contracts.** Frontend API types are written by hand to mirror
   the backend models; recorded real responses in the tests keep them aligned,
   but there is no generated client.

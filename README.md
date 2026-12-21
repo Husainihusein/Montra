@@ -34,9 +34,12 @@ measured, what that could mean, and what a person could check or do next.
 - **Monitored machines:** Linux. Developed and verified on WSL2 (kernel 6.x). Physical
   machines, virtual machines and containers are supported with the limitations listed
   under [Known limitations](#known-limitations).
-- **Montra itself:** runs locally for one user. The backend, agent and frontend run as
-  processes on the developer's machine and PostgreSQL in Docker. There is no production
-  deployment, authentication or multi-user support yet.
+- **Montra itself:** runs locally for one user, in one of two ways: PostgreSQL, the
+  backend and the frontend all in Docker Compose (see
+  [Running Montra with Docker Compose](#running-montra-with-docker-compose)), or the
+  backend and frontend as development processes with only PostgreSQL in Docker. The agent
+  always runs directly on the monitored machine. There is no production deployment,
+  authentication or multi-user support yet.
 
 ## Technology stack
 
@@ -47,6 +50,7 @@ Versions are the ones installed and tested in this repository.
 | Agent | Python 3.14, psutil 7.2, standard-library `urllib` |
 | Backend | Python 3.14, FastAPI 0.168, Uvicorn 0.57, Pydantic 2.14, SQLAlchemy 2.1, Alembic 1.20, psycopg 3.3 |
 | Database | PostgreSQL 18 (Docker Compose) |
+| Containers | Docker Compose: backend on `python:3.14-slim`; frontend built with Node 24 and served by Nginx (`nginxinc/nginx-unprivileged:stable-alpine`) |
 | Frontend | React 19.3, TypeScript 6.0, Vite 8.4, React Router 8.5, Tailwind CSS 4.3, shadcn/ui (Radix), Recharts 3.8, TanStack Query 5, Lucide |
 | Testing | pytest 9 (backend), unittest (agent), Vitest 5 + React Testing Library (frontend), ESLint 10 |
 
@@ -107,6 +111,7 @@ montra/
 │   ├── alembic/              # Database migrations (0001–0005)
 │   ├── tests/                # pytest tests (no database needed)
 │   │   └── integration/      # opt-in tests against a dedicated PostgreSQL test database
+│   ├── Dockerfile            # Backend image (Uvicorn, non-root)
 │   └── requirements.txt
 ├── frontend/                 # React app; see frontend/README.md
 │   ├── src/
@@ -114,12 +119,14 @@ montra/
 │   │   ├── hooks/            # TanStack Query hooks
 │   │   ├── lib/              # Formatting, status, chart and evidence helpers
 │   │   └── components/       # dashboard, investigations, guidance, learn, theme, ui
-│   └── vite.config.ts        # Includes the /api dev proxy to the backend
+│   ├── vite.config.ts        # Includes the /api dev proxy to the backend
+│   ├── Dockerfile            # Two-stage image: Node build, then Nginx serving dist/
+│   └── nginx.conf            # Serves the app and proxies /api/ to the backend container
 ├── docs/
 │   ├── architecture.md       # Architecture and decisions
 │   └── guided-investigation.md  # Guided Investigation design and content rules
-├── compose.yaml              # PostgreSQL service
-├── .env.example              # Template for .env (database password)
+├── compose.yaml              # PostgreSQL, backend and frontend services
+├── .env.example              # Template for .env (POSTGRES_PASSWORD, DATABASE_URL)
 └── README.md
 ```
 
@@ -128,21 +135,75 @@ montra/
 - Linux or WSL2
 - Python 3 with the `venv` module (developed and tested with Python 3.14)
 - Node.js 22.12 or newer (Vitest requires it; Vite alone needs 20.19+), with npm
-- Docker with Docker Compose, for PostgreSQL
+- Docker with Docker Compose, for PostgreSQL (or for the whole stack)
 
-## Running Montra locally
+## Running Montra with Docker Compose
 
-Start the pieces in this order, each in its own terminal.
+Runs PostgreSQL, the backend and the frontend as containers. Only the agent runs outside
+Docker (see [3. Agent](#3-agent) below).
+
+```bash
+cp .env.example .env                        # then replace change_me with a strong password
+docker compose up -d --build                # build the images and start all three services
+docker compose ps                           # wait until every service is "healthy"
+docker compose exec backend alembic upgrade head   # create or update the tables
+```
+
+`.env` holds two settings and is ignored by Git:
+
+- `POSTGRES_PASSWORD`: the database password, applied only when the `montra_pgdata` volume
+  is first created.
+- `DATABASE_URL`: how the backend container reaches PostgreSQL, through the Compose
+  network (`postgres:5432`). The example reuses `${POSTGRES_PASSWORD}`, so the two match.
+  A password containing characters such as `@ : / ? # %` must be URL-encoded here.
+
+Compose refuses to start if either is missing. Neither is built into an image.
+
+| URL | What |
+|---|---|
+| <http://localhost:8080/> | The application (dashboard, investigations, lessons) |
+| <http://127.0.0.1:8001/docs> | Interactive API documentation (backend container) |
+| `localhost:5433` | PostgreSQL, for `psql` or database tools |
+
+Every port is published on `127.0.0.1` only. The frontend container is Nginx serving the
+production build: it answers the app's routes (`/investigations/42`, `/learn/swap`) with
+`index.html` and forwards `/api/...` to the backend container unchanged, so the browser
+only talks to `localhost:8080` and the backend needs no CORS configuration, exactly as with
+Vite's development proxy.
+
+Everyday commands:
+
+```bash
+docker compose up -d --build    # rebuild after changing backend or frontend code
+docker compose logs -f backend  # follow one service's log (postgres, backend, frontend)
+docker compose down             # stop and remove the containers; data stays in the volume
+```
+
+**The agent** runs on the host, not in Docker (it measures the machine it runs on). Set
+it up as in [3. Agent](#3-agent) below, then point it at the backend container's port:
+
+```bash
+cd agent && source .venv/bin/activate
+MONTRA_METRICS_URL=http://127.0.0.1:8001/api/v1/metrics python system_info.py
+```
+
+## Running Montra locally for development
+
+Start the pieces in this order, each in its own terminal. Code changes take effect
+immediately (Uvicorn `--reload`, Vite hot reload), with no image rebuild.
 
 ### 1. Environment and database
 
 ```bash
-cp .env.example .env   # then replace change_me with a strong password
-docker compose up -d   # PostgreSQL 18 on localhost:5433, data in the montra_pgdata volume
-docker compose ps      # wait until the service is "healthy"
+cp .env.example .env            # then replace change_me with a strong password
+docker compose up -d postgres   # PostgreSQL 18 on localhost:5433, data in the montra_pgdata volume
+docker compose ps               # wait until the service is "healthy"
 ```
 
-`.env` is ignored by Git. Compose refuses to start if `POSTGRES_PASSWORD` is missing.
+`.env` is ignored by Git. Compose refuses to start if `POSTGRES_PASSWORD` or
+`DATABASE_URL` is missing. The `DATABASE_URL` in `.env` is the backend container's
+(`postgres:5432`); a backend running on the host connects through `localhost:5433`
+instead, as shown next.
 
 ### 2. Backend
 
@@ -173,8 +234,17 @@ pip install psutil
 python system_info.py           # Ctrl+C to stop
 ```
 
-The agent sends to `http://127.0.0.1:8000/api/v1/metrics` (`METRICS_URL` in
-`agent/api_client.py`), so it runs on the same machine as the backend.
+The agent sends snapshots to `http://127.0.0.1:8000/api/v1/metrics`, the local backend,
+and prints the address when it starts. Set `MONTRA_METRICS_URL` to send elsewhere, for
+example to the Docker backend:
+
+```bash
+MONTRA_METRICS_URL=http://127.0.0.1:8001/api/v1/metrics python system_info.py
+```
+
+The value must be an `http://` or `https://` URL; anything else stops the agent at start-up
+with an error naming the variable. The agent runs as an ordinary user on the machine it
+monitors: it needs no root, no special permissions and no Docker access.
 
 ### 4. Frontend
 
@@ -288,14 +358,18 @@ curl -s 'http://127.0.0.1:8000/api/v1/metrics/series?hostname=web-01&metric=cpu_
 
 | Symptom | Likely cause and fix |
 |---|---|
-| `docker compose up` fails with `POSTGRES_PASSWORD must be set in .env` | Create `.env` from `.env.example` and set a password. |
+| `docker compose up` fails with `POSTGRES_PASSWORD must be set in .env` or `DATABASE_URL must be set in .env` | Create `.env` from `.env.example` and set a password; an older `.env` may lack `DATABASE_URL`. |
+| Port 8080 or 8001 already in use | Stop what uses it, or change the host port (the first number) in `compose.yaml`. |
+| The app on port 8080 shows "Backend unreachable" | The backend container is not running or not healthy yet: check `docker compose ps` and `docker compose logs backend`. Nginx answers API calls with `502` until the backend is back. |
+| Code changes do not appear on port 8080 or 8001 | The containers run the code they were built from: `docker compose up -d --build`. |
+| Backend container keeps restarting, or its log shows `password authentication failed` | `DATABASE_URL` in `.env` does not match the database password, or the password needs URL-encoding there. |
 | Port 5433 already in use | Another PostgreSQL or container uses it: stop it, or change the host port in `compose.yaml` and in `DATABASE_URL`. |
 | Backend error `DATABASE_URL is not set` | Export `DATABASE_URL` in the backend's terminal before `alembic` or `uvicorn`. |
 | `password authentication failed` | `DATABASE_URL`'s password differs from `.env`. The password is only applied when the volume is first created: changing `.env` later does not change it. |
 | API returns `500` and the log mentions a missing table or column | Run `alembic upgrade head`. |
-| Agent prints `Could not reach backend` | Start the backend on port 8000. |
+| Agent prints `Could not reach backend` | Check the address it printed at start-up: the local backend is on port 8000 (the default), the Docker backend on 8001 (`MONTRA_METRICS_URL=http://127.0.0.1:8001/api/v1/metrics`). |
 | Agent prints that a metric is unavailable | That metric is not provided in this environment (common in containers and WSL2); it is sent as `null` and its findings become `unknown`. |
-| Dashboard shows "Backend unreachable" | The backend is not running, or Vite's proxy cannot reach `127.0.0.1:8000`. |
+| Dashboard on port 5173 shows "Backend unreachable" | The local backend is not running, or Vite's proxy cannot reach `127.0.0.1:8000`. |
 | Dashboard shows "No metrics yet" | The agent has not sent a snapshot yet. |
 | Investigation findings are mostly `unknown` | The window has too few snapshots: run the agent longer, or choose a shorter window. |
 
@@ -303,13 +377,17 @@ curl -s 'http://127.0.0.1:8000/api/v1/metrics/series?hostname=web-01&metric=cpu_
 
 - **Local, single-user, no authentication.** `POST /api/v1/metrics` accepts snapshots from
   anyone who can reach it. Keep the backend bound to `127.0.0.1` (Uvicorn's default) and
-  do not expose it to a network. PostgreSQL is published on `127.0.0.1:5433` only
-  (`compose.yaml`), so other machines cannot reach it.
-- **No production build setup.** The frontend relies on Vite's development proxy; serving
-  `frontend/dist` needs same-origin hosting or backend CORS, neither of which is set up.
+  do not expose it to a network. Compose publishes PostgreSQL (`5433`), the backend
+  (`8001`) and the frontend (`8080`) on `127.0.0.1` only, so other machines cannot reach
+  them.
+- **Local containers only.** The Docker setup is for running Montra on one machine: no
+  TLS, no authentication, and migrations are run by hand
+  (`docker compose exec backend alembic upgrade head`).
 - **One host at a time in the UI.** The dashboard shows the most recently reporting host;
   investigations can target any host by name. There is no host list or registration.
-- **Agent must run on the backend's machine** unless `METRICS_URL` is edited.
+- **Agent and backend on the same machine.** The agent can send to any address
+  (`MONTRA_METRICS_URL`), but the backend has no authentication and listens on
+  `127.0.0.1` only, so in practice it monitors the machine the backend runs on.
 - **No data retention, alerts or notifications.**
 - **What Montra measures:** disk metrics cover only the filesystem and block device holding
   `/`. Network errors and drops are per interface (excluding `lo` and `veth*`, at most

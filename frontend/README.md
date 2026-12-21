@@ -12,6 +12,10 @@ npm run lint        # ESLint
 npm run build       # production build into dist/
 ```
 
+In Docker, `Dockerfile` builds the app and serves `dist/` with Nginx on port 8080
+(`nginx.conf` also forwards `/api/` to the backend container); run it with
+`docker compose up -d --build` from the repository root, see the main README.
+
 ## Structure
 
 | Path | Purpose |
