@@ -89,4 +89,5 @@ jobs:
       - name: Validate the Compose configuration
         env:
           POSTGRES_PASSWORD: ci-validation-only
+          DATABASE_URL: postgresql+psycopg://montra:ci-validation-only@postgres:5432/montra
         run: docker compose config -q
