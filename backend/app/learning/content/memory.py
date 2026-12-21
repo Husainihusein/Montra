@@ -407,4 +407,84 @@ SWAP = Lesson(
     related=["linux-memory"],
 )
 
-LESSONS = (LINUX_MEMORY, LINUX_MEMORY_V2, SWAP)
+# Version 3 of linux-memory explains which cache MemAvailable holds back, that programs only
+# wait when background reclaim cannot keep up, and that swap holds shared memory and tmpfs too.
+# Everything else is as in version 2; v1 and v2 stay as they were.
+LINUX_MEMORY_CONCEPT_V3 = [
+    LINUX_MEMORY_V2.concept[0],
+    "The number that matters is available memory: the kernel's estimate of how much memory new "
+    "programs could use without swapping. It counts free memory, minus what the kernel keeps in "
+    "reserve, plus the page cache and reclaimable kernel caches, holding back a share of each "
+    "that it assumes cannot be freed without slowing the machine down.",
+    "When available memory runs low, the kernel reclaims memory. A background thread (kswapd) "
+    "normally does this before memory runs out; programs only have to wait when it cannot keep "
+    "up and they must reclaim memory themselves. That waiting is memory pressure, which "
+    "`/proc/pressure/memory` measures. Reclaim drops clean cache (cheap now, but those files must "
+    "be read from disk again later), writes out modified file data, and moves rarely used memory "
+    "with no file behind it, mostly program memory, to swap if swap exists. If that is still not "
+    "enough, the out-of-memory (OOM) killer ends a process to free memory.",
+    *LINUX_MEMORY_V2.concept[3:],
+]
+
+
+def _free_human_v3(command: Command) -> Command:
+    fields = [
+        OutputField(
+            field="Swap used",
+            meaning="Memory currently moved out to swap: mostly program memory, plus any shared memory or tmpfs files.",
+        )
+        if field.field == "Swap used"
+        else field
+        for field in command.output_fields
+    ]
+    return Command(**{**{name: getattr(command, name) for name in Command.model_fields}, "output_fields": fields})
+
+
+LINUX_MEMORY_V3 = Lesson(
+    **{
+        **{field: getattr(LINUX_MEMORY_V2, field) for field in Lesson.model_fields},
+        "version": 3,
+        "concept": LINUX_MEMORY_CONCEPT_V3,
+        "commands": [
+            _free_human_v3(command) if command.id == "free-human" else command for command in LINUX_MEMORY_V2.commands
+        ],
+    }
+)
+
+# Version 2 of swap says that shared memory and tmpfs files are swapped too, and that a swap-in
+# is a major page fault but not every major page fault is a swap-in. Everything else is as in
+# version 1; v1 stays as it was.
+SWAP_CONCEPT_V2 = [
+    "Swap is disk space (a partition or a file) where the kernel can move memory that has not "
+    "been used recently and has no file of its own to go back to, freeing RAM for something more "
+    "useful. That is mostly program memory, but also shared memory and files in tmpfs, which "
+    "count as cache yet cannot be dropped. Ordinary cached files are never swapped: clean ones "
+    "are simply dropped, because they already exist on disk, and modified ones are written back "
+    "to their file.",
+    SWAP.concept[1],
+    "The cost comes when a program needs a swapped-out page: it stops until the page is read "
+    "back from swap. That wait is a major page fault, but not every major page fault is a "
+    "swap-in: reading part of a memory-mapped file or program code from disk is one too. "
+    "Swap-in, which Montra measures directly, is therefore the signal to watch. When the kernel "
+    "keeps swapping pages out and reading them back in, the machine is thrashing: it spends its "
+    "time moving memory instead of doing work.",
+    *SWAP.concept[3:],
+]
+SWAP_V2 = Lesson(
+    **{
+        **{field: getattr(SWAP, field) for field in Lesson.model_fields},
+        "version": 2,
+        "concept": SWAP_CONCEPT_V2,
+        "terms": [
+            Term(
+                term="Major page fault",
+                definition="A memory access that has to wait for data to be read from disk or swap, such as a swapped-out page or part of a memory-mapped file.",
+            )
+            if term.term == "Major page fault"
+            else term
+            for term in SWAP.terms
+        ],
+    }
+)
+
+LESSONS = (LINUX_MEMORY, LINUX_MEMORY_V2, LINUX_MEMORY_V3, SWAP, SWAP_V2)

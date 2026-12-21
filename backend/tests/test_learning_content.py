@@ -370,7 +370,7 @@ def test_iowait_and_disk_v2_no_longer_says_9p_waits_count_as_iowait() -> None:
 
 def test_network_errors_v2_adds_read_only_commands_and_keeps_v1() -> None:
     v1 = LESSONS.get("network-errors", 1)
-    v2 = LESSONS.get("network-errors")
+    v2 = LESSONS.get("network-errors", 2)
 
     assert v2.version == 2
     assert [c.id for c in v1.commands] == ["ip-link-stats", "ethtool-link", "ethtool-driver-stats", "nstat-retransmits"]
@@ -381,7 +381,7 @@ def test_network_errors_v2_adds_read_only_commands_and_keeps_v1() -> None:
 
 def test_network_errors_v2_qualifies_counters_and_command_scope() -> None:
     v1 = LESSONS.get("network-errors", 1)
-    v2 = LESSONS.get("network-errors")
+    v2 = LESSONS.get("network-errors", 2)
     by_id = {c.id: c for c in v2.commands}
     concept = " ".join(v2.concept)
 
@@ -405,3 +405,95 @@ def test_iowait_and_disk_v3_keeps_smb_apart_from_nfs() -> None:
     assert "(NFS, SMB)" in v2
     assert "(NFS, SMB)" not in v3
     assert "SMB waits may not be counted as iowait" in v3
+
+
+# --- Correction batch: swap v2, linux-memory v3, network-errors v3, cpu-steal v2 ------
+
+
+def test_correction_batch_versions_are_served_as_latest() -> None:
+    assert {key: LESSONS.get(key).version for key in ("swap", "linux-memory", "network-errors", "cpu-steal")} == {
+        "swap": 2, "linux-memory": 3, "network-errors": 3, "cpu-steal": 2,
+    }
+
+
+def test_swap_v2_says_shared_memory_and_tmpfs_are_swapped_and_separates_major_faults() -> None:
+    v1, v2 = LESSONS.get("swap", 1), LESSONS.get("swap", 2)
+    concept = " ".join(v2.concept)
+    terms = {term.term: term.definition for term in v2.terms}
+
+    assert "Only program memory goes to swap" not in concept
+    assert "shared memory and files in tmpfs" in concept and "written back to their file" in concept
+    assert "not every major page fault is a swap-in" in concept and "memory-mapped file" in concept
+    assert terms["Major page fault"].startswith("A memory access that has to wait for data to be read from disk or swap")
+    # Only the concept and terms change; v1 stays as it was.
+    changed = {"version", "concept", "terms"}
+    assert v2.model_dump(exclude=changed) == v1.model_dump(exclude=changed)
+    assert v2.concept[1] == v1.concept[1] and v2.concept[3:] == v1.concept[3:]
+    assert [term.term for term in v2.terms] == [term.term for term in v1.terms]
+    assert "Only program memory goes to swap" in v1.concept[0]
+    assert {term.term: term.definition for term in v1.terms}["Major page fault"] == (
+        "A memory access that has to wait for data to be read from disk."
+    )
+
+
+def test_linux_memory_v3_separates_low_available_memory_from_pressure() -> None:
+    v2, v3 = LESSONS.get("linux-memory", 2), LESSONS.get("linux-memory", 3)
+    concept = " ".join(v3.concept)
+    swap_used = {f.field: f.meaning for f in command("linux-memory", "free-human", 3).output_fields}["Swap used"]
+
+    assert "holding back a share of each" in concept
+    assert "kswapd" in concept and "`/proc/pressure/memory` measures" in concept
+    assert "has to reclaim memory while programs wait" not in concept
+    assert swap_used == "Memory currently moved out to swap: mostly program memory, plus any shared memory or tmpfs files."
+    # Only the concept and the free -h swap field change; v1 and v2 stay as they were.
+    changed = {"version", "concept", "commands"}
+    assert v3.model_dump(exclude=changed) == v2.model_dump(exclude=changed)
+    assert v3.concept[0] == v2.concept[0] and v3.concept[3:] == v2.concept[3:]
+    assert [c.id for c in v3.commands] == [c.id for c in v2.commands]
+    assert [c for c in v3.commands if c.id != "free-human"] == [c for c in v2.commands if c.id != "free-human"]
+    assert "has to reclaim memory while programs wait" in v2.concept[2]
+    assert LESSONS.get("linux-memory", 1).concept == v2.concept
+    for version in (1, 2):
+        old = {f.field: f.meaning for f in command("linux-memory", "free-human", version).output_fields}
+        assert old["Swap used"] == "Program memory currently moved out to swap."
+
+
+def test_network_errors_v3_presents_retransmissions_as_possible_loss() -> None:
+    v2, v3 = LESSONS.get("network-errors", 2), LESSONS.get("network-errors", 3)
+    nstat, ss = command_text(command("network-errors", "nstat-retransmits", 3)), command_text(command("network-errors", "ss-tcp-info", 3))
+
+    assert "means noticeable packet loss" not in nstat and "packets are being lost somewhere" not in nstat
+    assert "suggests packets are being lost" in nstat and "retransmissions are unnecessary" in nstat
+    assert "packets may be lost somewhere on the path" in nstat
+    assert "probably being lost or badly delayed" in ss and "most likely on the path" in ss
+    assert "packets to or from that peer are being lost" not in ss
+    # Only those two commands change, and never their ids or templates; v2 stays as it was.
+    assert v3.model_dump(exclude={"version", "commands"}) == v2.model_dump(exclude={"version", "commands"})
+    assert [(c.id, c.template) for c in v3.commands] == [(c.id, c.template) for c in v2.commands]
+    changed = {"nstat-retransmits", "ss-tcp-info"}
+    assert [c for c in v3.commands if c.id not in changed] == [c for c in v2.commands if c.id not in changed]
+    assert "means noticeable packet loss" in command_text(command("network-errors", "nstat-retransmits", 2))
+    assert "packets to or from that peer are being lost" in command_text(command("network-errors", "ss-tcp-info", 2))
+    assert "means noticeable packet loss" in command_text(command("network-errors", "nstat-retransmits", 1))
+
+
+def test_cpu_steal_v2_separates_host_contention_from_credit_throttling() -> None:
+    v1, v2 = LESSONS.get("cpu-steal", 1), LESSONS.get("cpu-steal", 2)
+    why = " ".join(v2.why_it_matters)
+
+    assert "Nothing inside the machine fixes contention on the host" in why
+    assert "Nothing inside the machine fixes it." not in why
+    assert "not contention from others" in why and "using less CPU lets credits build up" in why
+    assert "CPU credit limit" in command_text(command("cpu-steal", "vmstat-steal", 2))
+    assert "used up its CPU credits" in command_text(command("cpu-steal", "mpstat-steal", 2))
+    assert "to other tenants" not in command_text(command("cpu-steal", "vmstat-steal", 2))
+    # Only "why it matters" and two look-fors change; ids, templates and v1 stay as they were.
+    assert v2.model_dump(exclude={"version", "why_it_matters", "commands"}) == v1.model_dump(
+        exclude={"version", "why_it_matters", "commands"}
+    )
+    assert [(c.id, c.template) for c in v2.commands] == [(c.id, c.template) for c in v1.commands]
+    assert v2.commands[0] == v1.commands[0]
+    for new, old in zip(v2.commands[1:], v1.commands[1:]):
+        assert new.model_dump(exclude={"look_for"}) == old.model_dump(exclude={"look_for"})
+    assert "Nothing inside the machine fixes it." in " ".join(v1.why_it_matters)
+    assert "to other tenants" in command_text(command("cpu-steal", "vmstat-steal", 1))

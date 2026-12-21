@@ -318,4 +318,58 @@ NETWORK_ERRORS_V2 = Lesson(
     }
 )
 
-LESSONS = (NETWORK_ERRORS, NETWORK_ERRORS_V2)
+# Version 3 presents TCP retransmissions as a sign of possible packet loss rather than proof:
+# some are spurious (a timer firing too early, reordering). Everything else is as in version 2;
+# v1 and v2 stay as they were.
+def _revised_v3(command: Command, **changes) -> Command:
+    return Command(**{**{field: getattr(command, field) for field in Command.model_fields}, **changes})
+
+
+def _commands_v3(command: Command) -> Command:
+    if command.id == "nstat-retransmits":
+        return _revised_v3(
+            command,
+            output_fields=[
+                OutputField(
+                    field=field.field,
+                    meaning=field.meaning,
+                    look_for="Compare with TcpOutSegs: above about 1% suggests packets are being lost, though some retransmissions are unnecessary (a timer firing too early, or packets reordered on the way).",
+                )
+                if field.field == "TcpRetransSegs"
+                else field
+                for field in command.output_fields
+            ],
+            look_for=[
+                "In the example, about 1.9% of TCP segments were re-sent since boot: a sign that packets may be lost somewhere on the path. Check whether the count is still growing, and which peers it affects (`ss -tin`).",
+            ],
+        )
+    if command.id == "ss-tcp-info":
+        return _revised_v3(
+            command,
+            output_fields=[
+                OutputField(
+                    field=field.field,
+                    meaning=field.meaning,
+                    look_for="A total that is a noticeable share of segs_out: packets to or from that peer are probably being lost or badly delayed.",
+                )
+                if field.field == "retrans"
+                else field
+                for field in command.output_fields
+            ],
+            look_for=[
+                "Retransmissions to one peer only: the problem is most likely on the path to that peer or at its end, not this machine's interface.",
+                *command.look_for[1:],
+            ],
+        )
+    return command
+
+
+NETWORK_ERRORS_V3 = Lesson(
+    **{
+        **{field: getattr(NETWORK_ERRORS_V2, field) for field in Lesson.model_fields},
+        "version": 3,
+        "commands": [_commands_v3(command) for command in NETWORK_ERRORS_V2.commands],
+    }
+)
+
+LESSONS = (NETWORK_ERRORS, NETWORK_ERRORS_V2, NETWORK_ERRORS_V3)

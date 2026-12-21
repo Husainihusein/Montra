@@ -584,4 +584,40 @@ CPU_STEAL = Lesson(
     related=["cpu-utilisation"],
 )
 
-LESSONS = (CPU_UTILISATION, LOAD_AVERAGE, IOWAIT, CPU_TIME_SPLIT, CPU_STEAL)
+# Version 2 of cpu-steal separates contention on the host from CPU credit throttling on
+# burstable instances, which can also show up as steal. Everything else is as in version 1;
+# v1 stays as it was.
+def _steal_command_v2(command: Command) -> Command:
+    look_for = {
+        "vmstat-steal": [
+            "In the example, st is around 15%: the machine is losing about a sixth of its CPU time, to other work on the host or, on a burstable instance, to a CPU credit limit.",
+        ],
+        "mpstat-steal": [
+            "Steal on every CPU while this machine is busy: either the host does not have enough physical CPU for its guests, or a burstable instance has used up its CPU credits.",
+        ],
+    }.get(command.id)
+    if look_for is None:
+        return command
+    return Command(**{**{field: getattr(command, field) for field in Command.model_fields}, "look_for": look_for})
+
+
+CPU_STEAL_V2 = Lesson(
+    **{
+        **{field: getattr(CPU_STEAL, field) for field in Lesson.model_fields},
+        "version": 2,
+        "why_it_matters": [
+            "Steal makes everything slower without any process inside the machine being responsible. "
+            "The usual causes are noisy neighbours (other busy virtual machines on the same host) or an "
+            "overcommitted host. Burstable cloud instance types are a different case: when they run out "
+            "of CPU credits, the provider holds them to a baseline share of CPU. That is a limit on this "
+            "machine, not contention from others, but on some platforms it also shows up as steal.",
+            "Nothing inside the machine fixes contention on the host. The options are outside: a "
+            "different instance type, dedicated CPUs, moving to another host, or talking to the "
+            "provider. If the steal comes from credit throttling, using less CPU lets credits build up "
+            "again; the provider's console shows the credit balance.",
+        ],
+        "commands": [_steal_command_v2(command) for command in CPU_STEAL.commands],
+    }
+)
+
+LESSONS = (CPU_UTILISATION, LOAD_AVERAGE, IOWAIT, CPU_TIME_SPLIT, CPU_STEAL, CPU_STEAL_V2)
