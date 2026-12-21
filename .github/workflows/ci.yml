@@ -78,3 +78,15 @@ jobs:
 
       - name: Build the frontend for production
         run: npm run build
+
+  docker-validation:
+    name: Docker Compose validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v6
+
+      - name: Validate the Compose configuration
+        env:
+          POSTGRES_PASSWORD: ci-validation-only
+        run: docker compose config -q
