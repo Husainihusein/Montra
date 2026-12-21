@@ -1,0 +1,21 @@
+# Installed and built by the Dockerfile itself
+node_modules/
+dist/
+
+# Environment files and secrets
+.env
+.env.*
+
+# Logs, caches and editor files
+*.log
+.vite/
+coverage/
+.vscode/
+.idea/
+.DS_Store
+
+# Git and Docker files that the build does not need
+.git/
+.gitignore
+.dockerignore
+Dockerfile
